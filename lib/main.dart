@@ -18,10 +18,12 @@ Future<void> main() async {
       size: Size(1480, 900),
       center: true,
     );
-    unawaited(windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.show();
-      await windowManager.focus();
-    }));
+    unawaited(
+      windowManager.waitUntilReadyToShow(windowOptions, () async {
+        await windowManager.show();
+        await windowManager.focus();
+      }),
+    );
   }
 
   runApp(const ProviderScope(child: CodexfyApp()));
@@ -32,26 +34,58 @@ class CodexfyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const deepSlate = Color(0xFF1E2C39);
-    const paleBlue = Color(0xFFE5ECF3);
+    const seed = Color(0xFF3DD6C6);
+    const canvas = Color(0xFF060A10);
+    const surface = Color(0xFF101722);
+    const container = Color(0xFF162031);
+    const onSurface = Color(0xFFF2F7FF);
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: seed,
+          brightness: Brightness.dark,
+        ).copyWith(
+          surface: surface,
+          surfaceContainerHighest: container,
+          onSurface: onSurface,
+          outline: const Color(0xFF3A4963),
+          outlineVariant: const Color(0xFF263247),
+          primary: const Color(0xFF59F0D8),
+          onPrimary: const Color(0xFF001A16),
+          secondary: const Color(0xFF9FCBFF),
+          onSecondary: const Color(0xFF001A38),
+          error: const Color(0xFFFF6D79),
+        );
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'codexfy',
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: deepSlate,
-          brightness: Brightness.light,
-        ).copyWith(surface: paleBlue),
-        scaffoldBackgroundColor: const Color(0xFFF4F7FA),
-        cardTheme: const CardThemeData(
-          margin: EdgeInsets.zero,
-          elevation: 0.5,
+        colorScheme: scheme,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: canvas,
+        dividerTheme: DividerThemeData(
+          color: scheme.outlineVariant,
+          thickness: 1,
+          space: 1,
         ),
-        inputDecorationTheme: const InputDecorationTheme(
+        appBarTheme: AppBarTheme(
+          backgroundColor: const Color(0xFF0C131F),
+          foregroundColor: scheme.onSurface,
+          elevation: 0,
+        ),
+        cardTheme: const CardThemeData(margin: EdgeInsets.zero, elevation: 0),
+        inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: Colors.white,
+          fillColor: const Color(0xFF131D2B),
+          border: const OutlineInputBorder(),
+          enabledBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: scheme.outlineVariant),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: scheme.primary),
+          ),
+          hintStyle: TextStyle(color: scheme.onSurface.withValues(alpha: 0.72)),
         ),
       ),
       home: const HomeScreen(),

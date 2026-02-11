@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:diff_match_patch/diff_match_patch.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,28 +62,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: const Text('codexfy'),
         actions: [
           IconButton(
-            tooltip: 'Verify dependencies',
-            icon: appState.doctorRunning
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.health_and_safety_outlined),
-            onPressed: appState.doctorRunning ? null : controller.runDoctor,
-          ),
-          IconButton(
-            tooltip: 'Export diagnostics zip',
-            icon: appState.exportingDiagnostics
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.folder_zip_outlined),
-            onPressed: appState.exportingDiagnostics
-                ? null
-                : controller.exportDiagnostics,
+            tooltip: 'Settings',
+            icon: const Icon(Icons.tune_outlined),
+            onPressed: _openSettingsDialog,
           ),
           const SizedBox(width: 8),
         ],
@@ -96,91 +78,149 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onDismiss: controller.clearStatusMessage,
             ),
           Expanded(
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 320,
-                  child: _WorkspaceAndThreadPanel(
-                    appState: appState,
-                    onAddWorkspace: controller.pickAndAddWorkspace,
-                    onRemoveWorkspace: selectedWorkspace == null
-                        ? null
-                        : () =>
-                              controller.removeWorkspace(selectedWorkspace.id),
-                    onSelectWorkspace: controller.selectWorkspace,
-                    onCreateThread: () => controller.createThread(),
-                    onSelectThread: controller.resumeThread,
-                    onRestartCodex: selectedWorkspace == null
-                        ? null
-                        : () => controller.restartCodexForWorkspace(
-                            selectedWorkspace.id,
-                          ),
-                    codexPathController: _codexPathController,
-                    onSaveCodexPath: () => controller.updateCodexExecutablePath(
-                      _codexPathController.text,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final compact = constraints.maxWidth < 1360;
+                return Row(
+                  children: [
+                    Flexible(
+                      flex: compact ? 31 : 27,
+                      child: _WorkspaceAndThreadPanel(
+                        appState: appState,
+                        onAddWorkspace: controller.pickAndAddWorkspace,
+                        onRemoveWorkspace: selectedWorkspace == null
+                            ? null
+                            : () => controller.removeWorkspace(
+                                selectedWorkspace.id,
+                              ),
+                        onSelectWorkspace: controller.selectWorkspace,
+                        onCreateThread: (workspaceId) async {
+                          if (appState.selectedWorkspaceId != workspaceId) {
+                            await controller.selectWorkspace(workspaceId);
+                          }
+                          await controller.createThread();
+                        },
+                        onSelectThread: (workspaceId, threadId) async {
+                          if (appState.selectedWorkspaceId != workspaceId) {
+                            await controller.selectWorkspace(workspaceId);
+                          }
+                          await controller.resumeThread(threadId);
+                        },
+                        onRestartCodex: selectedWorkspace == null
+                            ? null
+                            : () => controller.restartCodexForWorkspace(
+                                selectedWorkspace.id,
+                              ),
+                      ),
                     ),
-                    secretController: _secretController,
-                    onSaveSecret: () =>
-                        controller.saveSecret(_secretController.text),
-                  ),
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: _TimelinePanel(
-                    appState: appState,
-                    selectedThreadId: selectedThreadId,
-                    timelineEvents: timelineEvents,
-                    messageController: _messageController,
-                    searchController: _searchController,
-                    onChangeFilter: controller.setTimelineFilter,
-                    onSearchChanged: controller.setTimelineSearch,
-                    onSend: () =>
-                        controller.sendMessage(_messageController.text),
-                    onNewThreadFromPrompt: () => controller.createThread(
-                      initialPrompt: _messageController.text,
+                    const VerticalDivider(width: 1),
+                    Flexible(
+                      flex: compact ? 39 : 43,
+                      child: _TimelinePanel(
+                        appState: appState,
+                        selectedThreadId: selectedThreadId,
+                        timelineEvents: timelineEvents,
+                        messageController: _messageController,
+                        searchController: _searchController,
+                        canSend:
+                            !appState.sendingMessage &&
+                            appState.selectedWorkspaceId != null,
+                        onChangeFilter: controller.setTimelineFilter,
+                        onSearchChanged: controller.setTimelineSearch,
+                        onSend: () async {
+                          final message = _messageController.text;
+                          if (message.trim().isEmpty) {
+                            return;
+                          }
+                          await controller.sendMessage(message);
+                          if (!mounted) {
+                            return;
+                          }
+                          _messageController.clear();
+                        },
+                        onNewThreadFromPrompt: () async {
+                          final prompt = _messageController.text;
+                          await controller.createThread(initialPrompt: prompt);
+                          if (!mounted || prompt.trim().isEmpty) {
+                            return;
+                          }
+                          _messageController.clear();
+                        },
+                      ),
                     ),
-                  ),
-                ),
-                const VerticalDivider(width: 1),
-                SizedBox(
-                  width: 440,
-                  child: _RightPanel(
-                    appState: appState,
-                    policyReadOnly: _policyReadOnly,
-                    policyPathsController: _policyPathsController,
-                    policyCommandsController: _policyCommandsController,
-                    onPolicyReadOnlyChanged: (value) {
-                      setState(() {
-                        _policyReadOnly = value;
-                      });
-                    },
-                    onSavePolicy: selectedWorkspace == null
-                        ? null
-                        : () => controller.updatePolicy(
-                            workspaceId: selectedWorkspace.id,
-                            readOnlyMode: _policyReadOnly,
-                            allowedPathsCsv: _policyPathsController.text,
-                            allowedCommandsCsv: _policyCommandsController.text,
-                          ),
-                    onApplyChange: controller.applyChange,
-                    onRejectChange: controller.rejectChange,
-                    onRollbackFile: selectedWorkspace == null
-                        ? null
-                        : (filePath) => controller.rollbackFile(
-                            selectedWorkspace.id,
-                            filePath,
-                          ),
-                    onResolveApproval: controller.resolveApproval,
-                    onToggleRawProtocol: controller.toggleRawProtocol,
-                    onLoadGitDiff: controller.loadGitDiff,
-                    onRestoreGitFile: controller.restoreGitFile,
-                  ),
-                ),
-              ],
+                    const VerticalDivider(width: 1),
+                    Flexible(
+                      flex: compact ? 30 : 30,
+                      child: _RightPanel(
+                        appState: appState,
+                        policyReadOnly: _policyReadOnly,
+                        policyPathsController: _policyPathsController,
+                        policyCommandsController: _policyCommandsController,
+                        onPolicyReadOnlyChanged: (value) {
+                          setState(() {
+                            _policyReadOnly = value;
+                          });
+                        },
+                        onSavePolicy: selectedWorkspace == null
+                            ? null
+                            : () => controller.updatePolicy(
+                                workspaceId: selectedWorkspace.id,
+                                readOnlyMode: _policyReadOnly,
+                                allowedPathsCsv: _policyPathsController.text,
+                                allowedCommandsCsv:
+                                    _policyCommandsController.text,
+                              ),
+                        onApplyChange: controller.applyChange,
+                        onRejectChange: controller.rejectChange,
+                        onRollbackFile: selectedWorkspace == null
+                            ? null
+                            : (filePath) => controller.rollbackFile(
+                                selectedWorkspace.id,
+                                filePath,
+                              ),
+                        onResolveApproval: controller.resolveApproval,
+                        onToggleRawProtocol: controller.toggleRawProtocol,
+                        onLoadGitDiff: controller.loadGitDiff,
+                        onRestoreGitFile: controller.restoreGitFile,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _openSettingsDialog() {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return Consumer(
+          builder: (context, ref, _) {
+            final dialogState = ref.watch(appControllerProvider);
+            final dialogController = ref.read(appControllerProvider.notifier);
+            _syncController(
+              _codexPathController,
+              dialogState.settings.codexExecutablePath ?? '',
+            );
+            return _SettingsDialog(
+              appState: dialogState,
+              codexPathController: _codexPathController,
+              secretController: _secretController,
+              onRunDoctor: dialogController.runDoctor,
+              onExportDiagnostics: dialogController.exportDiagnostics,
+              onSaveCodexPath: () => dialogController.updateCodexExecutablePath(
+                _codexPathController.text,
+              ),
+              onSaveSecret: () =>
+                  dialogController.saveSecret(_secretController.text),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -250,23 +290,16 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
     required this.onCreateThread,
     required this.onSelectThread,
     required this.onRestartCodex,
-    required this.codexPathController,
-    required this.onSaveCodexPath,
-    required this.secretController,
-    required this.onSaveSecret,
   });
 
   final AppState appState;
   final VoidCallback onAddWorkspace;
   final VoidCallback? onRemoveWorkspace;
-  final ValueChanged<String> onSelectWorkspace;
-  final VoidCallback onCreateThread;
-  final ValueChanged<String> onSelectThread;
+  final Future<void> Function(String workspaceId) onSelectWorkspace;
+  final Future<void> Function(String workspaceId) onCreateThread;
+  final Future<void> Function(String workspaceId, String threadId)
+  onSelectThread;
   final VoidCallback? onRestartCodex;
-  final TextEditingController codexPathController;
-  final VoidCallback onSaveCodexPath;
-  final TextEditingController secretController;
-  final VoidCallback onSaveSecret;
 
   @override
   Widget build(BuildContext context) {
@@ -274,70 +307,16 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
       color: Theme.of(context).colorScheme.surface,
       child: Column(
         children: [
-          _DoctorCard(report: appState.dependencyReport),
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Codex executable path',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: codexPathController,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: 'Leave empty to use PATH',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonal(
-                    onPressed: onSaveCodexPath,
-                    child: const Text('Save Codex Path'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Secure token storage',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: secretController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: appState.hasStoredSecret
-                        ? 'Token exists. Enter to replace.'
-                        : 'Token (optional)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonal(
-                    onPressed: onSaveSecret,
-                    child: Text(
-                      appState.hasStoredSecret
-                          ? 'Update Stored Token'
-                          : 'Store Token',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
             child: Row(
               children: [
+                Icon(
+                  Icons.workspaces_outline,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Workspaces',
@@ -363,13 +342,15 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 2,
             child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
               itemCount: appState.workspaces.length,
               itemBuilder: (context, index) {
                 final workspace = appState.workspaces[index];
-                final selected = workspace.id == appState.selectedWorkspaceId;
+                final isSelected = workspace.id == appState.selectedWorkspaceId;
                 final status = appState.codexStatusByWorkspace[workspace.id];
+                final threads =
+                    appState.threadsByWorkspace[workspace.id] ?? const [];
                 final subtitle = [
                   workspace.gitBranch ?? 'No branch',
                   workspace.gitDirty ? 'dirty' : 'clean',
@@ -383,82 +364,259 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                     horizontal: 8,
                     vertical: 4,
                   ),
-                  color: selected
+                  color: isSelected
                       ? Theme.of(context).colorScheme.primaryContainer
                       : null,
-                  child: ListTile(
-                    dense: true,
-                    selected: selected,
-                    onTap: () => onSelectWorkspace(workspace.id),
-                    title: Text(
-                      workspace.path,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing:
-                        status?.restartAttempts != null &&
-                            (status?.restartAttempts ?? 0) > 0
-                        ? CircleAvatar(
-                            radius: 10,
-                            child: Text('${status?.restartAttempts ?? 0}'),
-                          )
-                        : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ListTile(
+                        dense: true,
+                        selected: isSelected,
+                        onTap: () => onSelectWorkspace(workspace.id),
+                        leading: Icon(
+                          status?.running == true
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 14,
+                          color: status?.running == true
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.outline,
+                        ),
+                        title: Text(
+                          _workspaceLabel(workspace.path),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              workspace.path,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                        trailing:
+                            status?.restartAttempts != null &&
+                                (status?.restartAttempts ?? 0) > 0
+                            ? CircleAvatar(
+                                radius: 10,
+                                child: Text('${status?.restartAttempts ?? 0}'),
+                              )
+                            : null,
+                      ),
+                      const Divider(height: 1),
+                      if (threads.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'No threads yet',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                          child: Column(
+                            children: [
+                              for (final thread in threads)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    0,
+                                    12,
+                                    0,
+                                  ),
+                                  selected:
+                                      thread.id == appState.selectedThreadId,
+                                  leading: Icon(
+                                    Icons.subdirectory_arrow_right,
+                                    size: 18,
+                                    color: _threadStatusColor(
+                                      thread.status,
+                                      Theme.of(context).colorScheme,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    thread.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    '${thread.status.name} | ${DateFormat.Hm().format(thread.updatedAt)}',
+                                  ),
+                                  onTap: () =>
+                                      onSelectThread(workspace.id, thread.id),
+                                ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => onCreateThread(workspace.id),
+                            icon: const Icon(Icons.add_comment_outlined),
+                            label: const Text('New Thread'),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                );
-              },
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Threads',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: appState.selectedWorkspaceId == null
-                      ? null
-                      : onCreateThread,
-                  icon: const Icon(Icons.add_comment_outlined),
-                  label: const Text('New'),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 1,
-            child: ListView.builder(
-              itemCount: appState.selectedWorkspaceThreads.length,
-              itemBuilder: (context, index) {
-                final thread = appState.selectedWorkspaceThreads[index];
-                final selected = thread.id == appState.selectedThreadId;
-                return ListTile(
-                  dense: true,
-                  selected: selected,
-                  title: Text(
-                    thread.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${thread.status.name} | ${DateFormat.Hm().format(thread.updatedAt)}',
-                  ),
-                  onTap: () => onSelectThread(thread.id),
                 );
               },
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SettingsDialog extends StatelessWidget {
+  const _SettingsDialog({
+    required this.appState,
+    required this.codexPathController,
+    required this.secretController,
+    required this.onRunDoctor,
+    required this.onExportDiagnostics,
+    required this.onSaveCodexPath,
+    required this.onSaveSecret,
+  });
+
+  final AppState appState;
+  final TextEditingController codexPathController;
+  final TextEditingController secretController;
+  final VoidCallback onRunDoctor;
+  final VoidCallback onExportDiagnostics;
+  final VoidCallback onSaveCodexPath;
+  final VoidCallback onSaveSecret;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.settings_outlined),
+          SizedBox(width: 8),
+          Text('Settings'),
+        ],
+      ),
+      content: SizedBox(
+        width: 640,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Doctor & Diagnostics',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: appState.doctorRunning ? null : onRunDoctor,
+                    icon: appState.doctorRunning
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.health_and_safety_outlined),
+                    label: const Text('Run Doctor'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: appState.exportingDiagnostics
+                        ? null
+                        : onExportDiagnostics,
+                    icon: appState.exportingDiagnostics
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.folder_zip_outlined),
+                    label: const Text('Export Diagnostics'),
+                  ),
+                ],
+              ),
+              _DoctorCard(report: appState.dependencyReport),
+              const SizedBox(height: 12),
+              Text(
+                'Codex executable path',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: codexPathController,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Leave empty to use PATH',
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonal(
+                  onPressed: onSaveCodexPath,
+                  child: const Text('Save Codex Path'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Secure token storage',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: secretController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: appState.hasStoredSecret
+                      ? 'Token exists. Enter to replace.'
+                      : 'Token (optional)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonal(
+                  onPressed: onSaveSecret,
+                  child: Text(
+                    appState.hasStoredSecret
+                        ? 'Update Stored Token'
+                        : 'Store Token',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }
@@ -524,6 +682,7 @@ class _TimelinePanel extends StatelessWidget {
     required this.timelineEvents,
     required this.messageController,
     required this.searchController,
+    required this.canSend,
     required this.onChangeFilter,
     required this.onSearchChanged,
     required this.onSend,
@@ -535,6 +694,7 @@ class _TimelinePanel extends StatelessWidget {
   final List<TimelineEvent> timelineEvents;
   final TextEditingController messageController;
   final TextEditingController searchController;
+  final bool canSend;
   final ValueChanged<TimelineEventType?> onChangeFilter;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onSend;
@@ -630,13 +790,33 @@ class _TimelinePanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: TextField(
-                  controller: messageController,
-                  minLines: 2,
-                  maxLines: 6,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: 'Ask Codex to plan or edit files...',
+                child: Shortcuts(
+                  shortcuts: const <ShortcutActivator, Intent>{
+                    SingleActivator(LogicalKeyboardKey.enter):
+                        _SendMessageIntent(),
+                    SingleActivator(LogicalKeyboardKey.numpadEnter):
+                        _SendMessageIntent(),
+                  },
+                  child: Actions(
+                    actions: <Type, Action<Intent>>{
+                      _SendMessageIntent: CallbackAction<_SendMessageIntent>(
+                        onInvoke: (intent) {
+                          if (canSend) {
+                            onSend();
+                          }
+                          return null;
+                        },
+                      ),
+                    },
+                    child: TextField(
+                      controller: messageController,
+                      minLines: 2,
+                      maxLines: 6,
+                      decoration: const InputDecoration(
+                        hintText:
+                            'Ask Codex to plan or edit files... (Enter to send, Shift+Enter for newline)',
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -644,10 +824,7 @@ class _TimelinePanel extends StatelessWidget {
               Column(
                 children: [
                   FilledButton.icon(
-                    onPressed:
-                        appState.sendingMessage || selectedThreadId == null
-                        ? null
-                        : onSend,
+                    onPressed: canSend ? onSend : null,
                     icon: const Icon(Icons.send_outlined),
                     label: const Text('Send'),
                   ),
@@ -667,6 +844,10 @@ class _TimelinePanel extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SendMessageIntent extends Intent {
+  const _SendMessageIntent();
 }
 
 class _TimelineEventTile extends StatelessWidget {
@@ -769,9 +950,10 @@ class _RightPanel extends StatelessWidget {
       length: 6,
       child: Column(
         children: [
-          const TabBar(
+          TabBar(
             isScrollable: true,
-            tabs: [
+            labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+            tabs: const [
               Tab(text: 'Changes'),
               Tab(text: 'Approvals'),
               Tab(text: 'Git'),
@@ -1310,6 +1492,23 @@ class _StatusBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+String _workspaceLabel(String path) {
+  final parts = path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
+  if (parts.isEmpty) {
+    return path;
+  }
+  return parts.last;
+}
+
+Color _threadStatusColor(ThreadStatus status, ColorScheme scheme) {
+  return switch (status) {
+    ThreadStatus.active => scheme.primary,
+    ThreadStatus.idle => scheme.secondary,
+    ThreadStatus.completed => Colors.green.shade400,
+    ThreadStatus.failed => scheme.error,
+  };
 }
 
 String _languageForFile(String path) {
