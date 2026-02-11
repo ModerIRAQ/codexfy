@@ -13,7 +13,7 @@ Future<void> main() async {
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     await windowManager.ensureInitialized();
     const windowOptions = WindowOptions(
-      title: 'Codex Desktop',
+      title: 'codexfy',
       minimumSize: Size(1220, 760),
       size: Size(1480, 900),
       center: true,
@@ -24,11 +24,11 @@ Future<void> main() async {
     }));
   }
 
-  runApp(const ProviderScope(child: CodexDesktopApp()));
+  runApp(const ProviderScope(child: CodexfyApp()));
 }
 
-class CodexDesktopApp extends StatelessWidget {
-  const CodexDesktopApp({super.key});
+class CodexfyApp extends StatelessWidget {
+  const CodexfyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +37,7 @@ class CodexDesktopApp extends StatelessWidget {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Codex Desktop',
+      title: 'codexfy',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(

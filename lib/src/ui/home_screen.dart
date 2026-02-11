@@ -54,7 +54,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Codex Desktop'),
+        title: const Text('codexfy'),
         actions: [
           IconButton(
             tooltip: 'Verify dependencies',
@@ -337,6 +337,7 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
             ),
           ),
           Expanded(
+            flex: 2,
             child: ListView.builder(
               itemCount: appState.workspaces.length,
               itemBuilder: (context, index) {
@@ -399,8 +400,8 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
               ],
             ),
           ),
-          SizedBox(
-            height: 220,
+          Expanded(
+            flex: 1,
             child: ListView.builder(
               itemCount: appState.selectedWorkspaceThreads.length,
               itemBuilder: (context, index) {

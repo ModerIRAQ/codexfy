@@ -40,6 +40,9 @@ class CodexSessionStatus {
 class CodexProcessSupervisor {
   CodexProcessSupervisor(this._loggingService);
 
+  static const _clientName = 'codexfy';
+  static const _clientVersion = '0.1.0';
+
   final LoggingService _loggingService;
   final Map<String, _WorkspaceSession> _sessions = {};
 
@@ -111,6 +114,8 @@ class CodexProcessSupervisor {
     );
 
     session.process = null;
+    session.initialized = false;
+    session.initializationFuture = null;
     _publishStatus(session);
   }
 
@@ -133,10 +138,44 @@ class CodexProcessSupervisor {
   }) async {
     final session = _sessions[workspaceId];
     if (session == null || session.process == null) {
-      throw StateError('Codex session is not running for workspace $workspaceId.');
+      throw StateError(
+        'Codex session is not running for workspace $workspaceId.',
+      );
     }
 
-    final id = '${workspaceId}_${session.requestCounter++}';
+    return _sendRequestToSession(
+      session,
+      method: method,
+      params: params,
+      timeout: timeout,
+      requireInitialized: method != 'initialize',
+    );
+  }
+
+  Future<Map<String, dynamic>> _sendRequestToSession(
+    _WorkspaceSession session, {
+    required String method,
+    Map<String, dynamic>? params,
+    Duration timeout = const Duration(seconds: 25),
+    bool requireInitialized = true,
+  }) async {
+    if (session.process == null) {
+      throw StateError(
+        'Codex session is not running for workspace ${session.workspaceId}.',
+      );
+    }
+    if (requireInitialized) {
+      await _ensureInitialized(session);
+    }
+
+    final process = session.process;
+    if (process == null) {
+      throw StateError(
+        'Codex session terminated while preparing request for ${session.workspaceId}.',
+      );
+    }
+
+    final id = '${session.workspaceId}_${session.requestCounter++}';
     final request = {
       'jsonrpc': '2.0',
       'id': id,
@@ -148,15 +187,98 @@ class CodexProcessSupervisor {
     session.pendingRequests[id] = completer;
 
     final encoded = jsonEncode(request);
-    session.process!.stdin.writeln(encoded);
-    await _loggingService.logProtocol(encoded, workspaceId: workspaceId);
+    process.stdin.writeln(encoded);
+    await _loggingService.logProtocol(
+      encoded,
+      workspaceId: session.workspaceId,
+    );
 
-    return completer.future.timeout(timeout, onTimeout: () {
-      session.pendingRequests.remove(id);
-      throw TimeoutException(
-        'Timed out waiting for response to $method for workspace $workspaceId.',
+    return completer.future.timeout(
+      timeout,
+      onTimeout: () {
+        session.pendingRequests.remove(id);
+        throw TimeoutException(
+          'Timed out waiting for response to $method for workspace ${session.workspaceId}.',
+        );
+      },
+    );
+  }
+
+  Future<void> _sendNotificationToSession(
+    _WorkspaceSession session, {
+    required String method,
+    Map<String, dynamic>? params,
+  }) async {
+    final process = session.process;
+    if (process == null) {
+      throw StateError(
+        'Codex session is not running for workspace ${session.workspaceId}.',
       );
-    });
+    }
+    final notification = <String, dynamic>{
+      'jsonrpc': '2.0',
+      'method': method,
+      if (params != null && params.isNotEmpty) 'params': params,
+    };
+    final encoded = jsonEncode(notification);
+    process.stdin.writeln(encoded);
+    await _loggingService.logProtocol(
+      encoded,
+      workspaceId: session.workspaceId,
+    );
+  }
+
+  Future<void> _ensureInitialized(_WorkspaceSession session) async {
+    if (session.initialized) {
+      return;
+    }
+    if (session.process == null) {
+      throw StateError(
+        'Codex session is not running for workspace ${session.workspaceId}.',
+      );
+    }
+    session.initializationFuture ??= _initializeSession(session);
+    await session.initializationFuture;
+  }
+
+  Future<void> _initializeSession(_WorkspaceSession session) async {
+    try {
+      final response = await _sendRequestToSession(
+        session,
+        method: 'initialize',
+        params: const {
+          'clientInfo': {'name': _clientName, 'version': _clientVersion},
+          'capabilities': {'experimentalApi': true},
+        },
+        timeout: const Duration(seconds: 20),
+        requireInitialized: false,
+      );
+      session.initialized = true;
+      session.lastError = null;
+
+      await _sendNotificationToSession(session, method: 'initialized');
+
+      final result = Map<String, dynamic>.from(
+        response['result'] as Map? ?? const {},
+      );
+      final userAgent = result['userAgent']?.toString() ?? 'unknown';
+      await _loggingService.logApp(
+        'Codex app-server initialized for ${session.workspaceId}. userAgent=$userAgent',
+      );
+      _publishStatus(session);
+    } catch (error, stackTrace) {
+      session.initialized = false;
+      session.lastError = 'Initialization failed: $error';
+      await _loggingService.logError(
+        'Failed to initialize codex app-server for ${session.workspaceId}',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _publishStatus(session);
+      rethrow;
+    } finally {
+      session.initializationFuture = null;
+    }
   }
 
   Future<void> dispose() async {
@@ -169,9 +291,7 @@ class CodexProcessSupervisor {
   }
 
   Future<void> _spawn(_WorkspaceSession session) async {
-    final executable = session.codexExecutablePath?.trim().isNotEmpty == true
-        ? session.codexExecutablePath!.trim()
-        : 'codex';
+    final executable = _resolveCodexExecutable(session.codexExecutablePath);
 
     try {
       await _loggingService.logApp(
@@ -188,33 +308,40 @@ class CodexProcessSupervisor {
       session.lastError = null;
       session.lastExitCode = null;
       session.restartAttempts = 0;
+      session.initialized = false;
+      session.initializationFuture = null;
       _publishStatus(session);
 
       process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(
-        (line) => _handleStdoutLine(session, line),
-        onError: (Object error, StackTrace stackTrace) async {
-          session.lastError = error.toString();
-          await _loggingService.logError(
-            'Stdout stream error for ${session.workspaceId}',
-            error: error,
-            stackTrace: stackTrace,
+            (line) => _handleStdoutLine(session, line),
+            onError: (Object error, StackTrace stackTrace) async {
+              session.lastError = error.toString();
+              await _loggingService.logError(
+                'Stdout stream error for ${session.workspaceId}',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            },
           );
-        },
-      );
 
       process.stderr
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) async {
-        await _loggingService.logCodexStderr(line, workspaceId: session.workspaceId);
-      });
+            await _loggingService.logCodexStderr(
+              line,
+              workspaceId: session.workspaceId,
+            );
+          });
 
-      unawaited(process.exitCode.then((exitCode) async {
-        await _handleProcessExit(session, exitCode);
-      }));
+      unawaited(
+        process.exitCode.then((exitCode) async {
+          await _handleProcessExit(session, exitCode);
+        }),
+      );
     } catch (error, stackTrace) {
       session.lastError = error.toString();
       session.lastExitCode = null;
@@ -252,7 +379,8 @@ class CodexProcessSupervisor {
       }
 
       final responseId = decoded['id']?.toString();
-      if (responseId != null && session.pendingRequests.containsKey(responseId)) {
+      if (responseId != null &&
+          session.pendingRequests.containsKey(responseId)) {
         final completer = session.pendingRequests.remove(responseId)!;
         if (decoded.containsKey('error')) {
           completer.completeError(StateError(jsonEncode(decoded['error'])));
@@ -284,9 +412,14 @@ class CodexProcessSupervisor {
     }
   }
 
-  Future<void> _handleProcessExit(_WorkspaceSession session, int exitCode) async {
+  Future<void> _handleProcessExit(
+    _WorkspaceSession session,
+    int exitCode,
+  ) async {
     final wasExpected = !session.desiredRunning;
     session.process = null;
+    session.initialized = false;
+    session.initializationFuture = null;
     session.lastExitCode = exitCode;
 
     _drainPendingRequests(
@@ -348,13 +481,22 @@ class CodexProcessSupervisor {
       }
     }
   }
+
+  String _resolveCodexExecutable(String? rawPath) {
+    final raw = rawPath?.trim();
+    if (raw == null || raw.isEmpty) {
+      return 'codex';
+    }
+    if ((raw.startsWith('"') && raw.endsWith('"')) ||
+        (raw.startsWith("'") && raw.endsWith("'"))) {
+      return raw.substring(1, raw.length - 1).trim();
+    }
+    return raw;
+  }
 }
 
 class _WorkspaceSession {
-  _WorkspaceSession({
-    required this.workspaceId,
-    required this.workspacePath,
-  });
+  _WorkspaceSession({required this.workspaceId, required this.workspacePath});
 
   final String workspaceId;
   String workspacePath;
@@ -366,5 +508,7 @@ class _WorkspaceSession {
   int? lastExitCode;
   String? lastError;
   Timer? restartTimer;
+  bool initialized = false;
+  Future<void>? initializationFuture;
   final Map<String, Completer<Map<String, dynamic>>> pendingRequests = {};
 }

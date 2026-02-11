@@ -1,5 +1,6 @@
-package com.example.codexfy
+package com.codexfy
 
 import io.flutter.embedding.android.FlutterActivity
 
 class MainActivity : FlutterActivity()
+

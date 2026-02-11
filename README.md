@@ -1,4 +1,4 @@
-# Codex Desktop (Flutter)
+# codexfy
 
 A native-first Flutter desktop client for Codex app-server with workspace isolation,
 thread management, timeline streaming, diff review, approvals, and git-safe rollback.

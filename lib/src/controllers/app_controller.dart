@@ -15,8 +15,9 @@ import '../services/logging_service.dart';
 import '../services/persistence_service.dart';
 import '../services/security_service.dart';
 
-final appControllerProvider =
-    StateNotifierProvider<AppController, AppState>((ref) {
+final appControllerProvider = StateNotifierProvider<AppController, AppState>((
+  ref,
+) {
   final controller = AppController(
     persistence: PersistenceService(),
     logging: LoggingService(),
@@ -130,9 +131,11 @@ class AppState {
   List<ApprovalRequest> get pendingApprovals {
     final workspaceId = selectedWorkspaceId;
     return approvals
-        .where((approval) =>
-            approval.status == ApprovalDecision.pending &&
-            (workspaceId == null || approval.workspaceId == workspaceId))
+        .where(
+          (approval) =>
+              approval.status == ApprovalDecision.pending &&
+              (workspaceId == null || approval.workspaceId == workspaceId),
+        )
         .toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
@@ -196,8 +199,9 @@ class AppState {
           codexStatusByWorkspace ?? this.codexStatusByWorkspace,
       auditEntries: auditEntries ?? this.auditEntries,
       lastError: clearLastError ? null : (lastError ?? this.lastError),
-      statusMessage:
-          clearStatusMessage ? null : (statusMessage ?? this.statusMessage),
+      statusMessage: clearStatusMessage
+          ? null
+          : (statusMessage ?? this.statusMessage),
       selectedGitDiffFile: clearSelectedGitDiffFile
           ? null
           : (selectedGitDiffFile ?? this.selectedGitDiffFile),
@@ -245,13 +249,13 @@ class AppController extends StateNotifier<AppState> {
     required DoctorService doctor,
     required GitService git,
     required SecurityService security,
-  })  : _persistence = persistence,
-        _logging = logging,
-        _doctor = doctor,
-        _git = git,
-        _security = security,
-        _uuid = const Uuid(),
-        super(AppState.initial()) {
+  }) : _persistence = persistence,
+       _logging = logging,
+       _doctor = doctor,
+       _git = git,
+       _security = security,
+       _uuid = const Uuid(),
+       super(AppState.initial()) {
     _supervisor = CodexProcessSupervisor(_logging);
   }
 
@@ -280,7 +284,8 @@ class AppController extends StateNotifier<AppState> {
         for (final policy in loaded.policies) policy.workspaceId: policy,
       };
       final gitMap = <String, GitSnapshot>{
-        for (final snapshot in loaded.gitSnapshots) snapshot.workspaceId: snapshot,
+        for (final snapshot in loaded.gitSnapshots)
+          snapshot.workspaceId: snapshot,
       };
 
       final selectedWorkspaceId = loaded.workspaces.isNotEmpty
@@ -295,7 +300,9 @@ class AppController extends StateNotifier<AppState> {
         workspaces: loaded.workspaces,
         selectedWorkspaceId: selectedWorkspaceId,
         threadsByWorkspace: loaded.threadsByWorkspace,
-        selectedThreadId: initialThreads.isNotEmpty ? initialThreads.first.id : null,
+        selectedThreadId: initialThreads.isNotEmpty
+            ? initialThreads.first.id
+            : null,
         timelineByThread: loaded.timelineByThread,
         proposedChanges: loaded.proposedChanges,
         approvals: loaded.approvals,
@@ -308,7 +315,9 @@ class AppController extends StateNotifier<AppState> {
       );
 
       final token = await _security.readCodexToken();
-      state = state.copyWith(hasStoredSecret: token != null && token.isNotEmpty);
+      state = state.copyWith(
+        hasStoredSecret: token != null && token.isNotEmpty,
+      );
 
       _eventSubscription = _supervisor.events.listen(_handleServerEvent);
       _statusSubscription = _supervisor.statuses.listen((status) {
@@ -342,10 +351,7 @@ class AppController extends StateNotifier<AppState> {
         error: error,
         stackTrace: stackTrace,
       );
-      state = state.copyWith(
-        initializing: false,
-        lastError: error.toString(),
-      );
+      state = state.copyWith(initializing: false, lastError: error.toString());
     }
   }
 
@@ -356,9 +362,15 @@ class AppController extends StateNotifier<AppState> {
         codexExecutablePath: state.settings.codexExecutablePath,
       );
       state = state.copyWith(dependencyReport: report, doctorRunning: false);
-      await _logging.logApp('Doctor check completed. allGood=${report.allGood}');
+      await _logging.logApp(
+        'Doctor check completed. allGood=${report.allGood}',
+      );
     } catch (error, stackTrace) {
-      await _logging.logError('Doctor check failed', error: error, stackTrace: stackTrace);
+      await _logging.logError(
+        'Doctor check failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
       state = state.copyWith(doctorRunning: false, lastError: error.toString());
     }
   }
@@ -374,7 +386,9 @@ class AppController extends StateNotifier<AppState> {
   Future<void> addWorkspace(String workspacePath) async {
     final normalized = p.normalize(workspacePath);
     if (state.workspaces.any((workspace) => workspace.path == normalized)) {
-      state = state.copyWith(statusMessage: 'Workspace already exists: $normalized');
+      state = state.copyWith(
+        statusMessage: 'Workspace already exists: $normalized',
+      );
       return;
     }
 
@@ -412,24 +426,25 @@ class AppController extends StateNotifier<AppState> {
 
     await _supervisor.stopForWorkspace(workspaceId);
 
-    final remaining =
-        state.workspaces.where((item) => item.id != workspaceId).toList();
+    final remaining = state.workspaces
+        .where((item) => item.id != workspaceId)
+        .toList();
 
     final threadsByWorkspace = Map<String, List<ThreadSummary>>.from(
       state.threadsByWorkspace,
-    )
-      ..remove(workspaceId);
+    )..remove(workspaceId);
 
     final timelineByThread = Map<String, List<TimelineEvent>>.from(
       state.timelineByThread,
-    )
-      ..removeWhere((key, _) => key.startsWith('$workspaceId::'));
+    )..removeWhere((key, _) => key.startsWith('$workspaceId::'));
 
-    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
-      ..remove(workspaceId);
+    final policies = Map<String, WorkspacePolicy>.from(
+      state.policiesByWorkspace,
+    )..remove(workspaceId);
 
-    final gitSnapshots = Map<String, GitSnapshot>.from(state.gitSnapshotsByWorkspace)
-      ..remove(workspaceId);
+    final gitSnapshots = Map<String, GitSnapshot>.from(
+      state.gitSnapshotsByWorkspace,
+    )..remove(workspaceId);
 
     final approvals = state.approvals
         .where((approval) => approval.workspaceId != workspaceId)
@@ -439,8 +454,9 @@ class AppController extends StateNotifier<AppState> {
         .where((change) => change.workspaceId != workspaceId)
         .toList();
 
-    final audits =
-        state.auditEntries.where((entry) => entry.workspaceId != workspaceId).toList();
+    final audits = state.auditEntries
+        .where((entry) => entry.workspaceId != workspaceId)
+        .toList();
 
     final selectedWorkspaceId = state.selectedWorkspaceId == workspaceId
         ? (remaining.isNotEmpty ? remaining.first.id : null)
@@ -479,7 +495,9 @@ class AppController extends StateNotifier<AppState> {
     final selectedThreads = state.threadsByWorkspace[workspaceId] ?? const [];
     state = state.copyWith(
       selectedWorkspaceId: workspaceId,
-      selectedThreadId: selectedThreads.isNotEmpty ? selectedThreads.first.id : null,
+      selectedThreadId: selectedThreads.isNotEmpty
+          ? selectedThreads.first.id
+          : null,
       clearLastError: true,
       clearStatusMessage: true,
     );
@@ -494,8 +512,9 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> loadThreads(String workspaceId) async {
-    final workspace =
-        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
     if (workspace == null) {
       return;
     }
@@ -505,17 +524,21 @@ class AppController extends StateNotifier<AppState> {
         workspaceId: workspaceId,
         method: 'thread/list',
       );
-      final threads = _parseThreadList(response).toList();
+      final threads = _parseThreadList(
+        response,
+        workspacePath: workspace.path,
+      ).toList();
       if (threads.isEmpty) {
         await _logging.logApp('thread/list returned empty for $workspaceId');
       }
 
-      final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
-        ..[workspaceId] = threads;
+      final updated = Map<String, List<ThreadSummary>>.from(
+        state.threadsByWorkspace,
+      )..[workspaceId] = threads;
       final selectedThread =
           threads.any((thread) => thread.id == state.selectedThreadId)
-              ? state.selectedThreadId
-              : (threads.isNotEmpty ? threads.first.id : null);
+          ? state.selectedThreadId
+          : (threads.isNotEmpty ? threads.first.id : null);
 
       state = state.copyWith(
         threadsByWorkspace: updated,
@@ -549,7 +572,7 @@ class AppController extends StateNotifier<AppState> {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
         method: 'thread/resume',
-        params: {'thread_id': threadId},
+        params: {'threadId': threadId},
       );
       final timeline = _parseTimelineFromResumeResponse(
         workspaceId: workspaceId,
@@ -604,18 +627,23 @@ class AppController extends StateNotifier<AppState> {
     try {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
-        method: 'thread/new',
-        params: {
-          if (initialPrompt != null && initialPrompt.trim().isNotEmpty)
-            'prompt': initialPrompt.trim(),
-        },
+        method: 'thread/start',
       );
 
-      final result =
-          Map<String, dynamic>.from(response['result'] as Map? ?? const {});
+      final result = Map<String, dynamic>.from(
+        response['result'] as Map? ?? const {},
+      );
+      final threadResult = Map<String, dynamic>.from(
+        result['thread'] as Map? ?? result,
+      );
       final actualThreadId =
-          result['thread_id']?.toString() ?? result['id']?.toString() ?? provisionalId;
-      final title = result['title']?.toString() ??
+          threadResult['id']?.toString() ??
+          result['threadId']?.toString() ??
+          result['thread_id']?.toString() ??
+          provisionalId;
+      final title =
+          threadResult['title']?.toString() ??
+          threadResult['preview']?.toString() ??
           (initialPrompt?.trim().isNotEmpty == true
               ? initialPrompt!.trim().split('\n').first
               : 'New Thread');
@@ -673,34 +701,41 @@ class AppController extends StateNotifier<AppState> {
     try {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
-        method: 'thread/message',
-        params: {'thread_id': targetThreadId, 'message': text},
+        method: 'turn/start',
+        params: {
+          'threadId': targetThreadId,
+          'input': [
+            {'type': 'text', 'text': text},
+          ],
+        },
       );
 
-      final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
-      final reply = result['message']?.toString() ?? result['text']?.toString();
-      if (reply != null && reply.trim().isNotEmpty) {
-        final event = TimelineEvent(
-          id: _uuid.v4(),
-          workspaceId: workspaceId,
-          threadId: targetThreadId,
-          type: TimelineEventType.agentMessage,
-          timestamp: DateTime.now(),
-          message: reply,
-          rawJson: jsonEncode(response),
-        );
-        _appendTimelineEvent(event);
-      }
-
-      final diffPayloads =
-          (result['diffs'] as List? ?? const []).whereType<Map>().toList();
-      for (final rawDiff in diffPayloads) {
-        final diff = Map<String, dynamic>.from(rawDiff);
-        _addChangeFromPayload(
-          workspaceId: workspaceId,
-          threadId: targetThreadId,
-          payload: diff,
-        );
+      final result = Map<String, dynamic>.from(
+        response['result'] as Map? ?? {},
+      );
+      final turn = Map<String, dynamic>.from(
+        result['turn'] as Map? ?? const {},
+      );
+      final rawItems = (turn['items'] as List? ?? const []).whereType<Map>();
+      for (final rawItem in rawItems) {
+        final item = Map<String, dynamic>.from(rawItem);
+        final type = item['type']?.toString();
+        if (type == 'agentMessage') {
+          final reply = item['text']?.toString() ?? '';
+          if (reply.trim().isEmpty) {
+            continue;
+          }
+          final event = TimelineEvent(
+            id: _uuid.v4(),
+            workspaceId: workspaceId,
+            threadId: targetThreadId,
+            type: TimelineEventType.agentMessage,
+            timestamp: DateTime.now(),
+            message: reply,
+            rawJson: jsonEncode(item),
+          );
+          _appendTimelineEvent(event);
+        }
       }
     } catch (error) {
       final fallback = TimelineEvent(
@@ -710,10 +745,10 @@ class AppController extends StateNotifier<AppState> {
         type: TimelineEventType.agentMessage,
         timestamp: DateTime.now(),
         message:
-            'app-server message endpoint unavailable; local fallback response recorded.\n\n$error',
+            'turn/start failed; local fallback response recorded.\n\n$error',
       );
       _appendTimelineEvent(fallback);
-      await _logging.logApp('thread/message fallback triggered for $workspaceId');
+      await _logging.logApp('turn/start fallback triggered for $workspaceId');
     } finally {
       state = state.copyWith(sendingMessage: false);
       await _persistTimeline();
@@ -722,8 +757,9 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> refreshGit(String workspaceId) async {
-    final workspace =
-        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
     if (workspace == null) {
       return;
     }
@@ -792,7 +828,8 @@ class AppController extends StateNotifier<AppState> {
       target: filePath,
       reason: 'Restore file from git checkout state',
     );
-    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+    if (decision == ApprovalDecision.denied ||
+        decision == ApprovalDecision.pending) {
       return;
     }
 
@@ -821,8 +858,9 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> applyChange(String changeId) async {
-    final change =
-        state.proposedChanges.where((candidate) => candidate.id == changeId).firstOrNull;
+    final change = state.proposedChanges
+        .where((candidate) => candidate.id == changeId)
+        .firstOrNull;
     if (change == null) {
       return;
     }
@@ -836,7 +874,8 @@ class AppController extends StateNotifier<AppState> {
 
     final relativePath = change.filePath;
     final policy =
-        state.policiesByWorkspace[workspace.id] ?? WorkspacePolicy.defaultFor(workspace.id);
+        state.policiesByWorkspace[workspace.id] ??
+        WorkspacePolicy.defaultFor(workspace.id);
 
     if (policy.readOnlyMode) {
       await _markChangeConflict(change.id, 'Workspace is in read-only mode.');
@@ -850,15 +889,17 @@ class AppController extends StateNotifier<AppState> {
       reason: 'Apply Codex proposed change to file.',
       bypassApproval: policy.canWritePath(relativePath),
     );
-    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+    if (decision == ApprovalDecision.denied ||
+        decision == ApprovalDecision.pending) {
       return;
     }
 
     final file = _resolveWorkspaceFile(workspace.path, relativePath);
 
     try {
-      final currentContent =
-          await file.exists() ? await file.readAsString() : '';
+      final currentContent = await file.exists()
+          ? await file.readAsString()
+          : '';
       if (change.baseContentHash != null &&
           change.baseContentHash != _contentHash(currentContent)) {
         await _markChangeConflict(
@@ -928,8 +969,9 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(proposedChanges: updatedChanges);
     await _persistChanges();
 
-    final change =
-        state.proposedChanges.where((candidate) => candidate.id == changeId).firstOrNull;
+    final change = state.proposedChanges
+        .where((candidate) => candidate.id == changeId)
+        .firstOrNull;
     if (change != null) {
       await _addAudit(
         change.workspaceId,
@@ -940,8 +982,9 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> rollbackFile(String workspaceId, String filePath) async {
-    final workspace =
-        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
     if (workspace == null) {
       return;
     }
@@ -952,7 +995,8 @@ class AppController extends StateNotifier<AppState> {
       target: filePath,
       reason: 'Rollback file change',
     );
-    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+    if (decision == ApprovalDecision.denied ||
+        decision == ApprovalDecision.pending) {
       return;
     }
 
@@ -963,7 +1007,10 @@ class AppController extends StateNotifier<AppState> {
 
     try {
       if (tracked) {
-        await _git.restoreFile(workspacePath: workspace.path, filePath: filePath);
+        await _git.restoreFile(
+          workspacePath: workspace.path,
+          filePath: filePath,
+        );
       } else {
         final backupKey = _backupKey(workspaceId, filePath);
         final backupPath = _latestBackupByFile[backupKey];
@@ -976,7 +1023,10 @@ class AppController extends StateNotifier<AppState> {
         }
         final targetFile = _resolveWorkspaceFile(workspace.path, filePath);
         await targetFile.parent.create(recursive: true);
-        await targetFile.writeAsString(await backupFile.readAsString(), flush: true);
+        await targetFile.writeAsString(
+          await backupFile.readAsString(),
+          flush: true,
+        );
       }
 
       await _addAudit(workspaceId, 'rollback', 'Rolled back file: $filePath');
@@ -991,8 +1041,9 @@ class AppController extends StateNotifier<AppState> {
     String approvalId,
     ApprovalDecision decision,
   ) async {
-    final request =
-        state.approvals.where((approval) => approval.id == approvalId).firstOrNull;
+    final request = state.approvals
+        .where((approval) => approval.id == approvalId)
+        .firstOrNull;
     if (request == null) {
       return;
     }
@@ -1008,11 +1059,13 @@ class AppController extends StateNotifier<AppState> {
     await _persistApprovals();
 
     if (decision == ApprovalDecision.allowAlways) {
-      final existing = state.policiesByWorkspace[request.workspaceId] ??
+      final existing =
+          state.policiesByWorkspace[request.workspaceId] ??
           WorkspacePolicy.defaultFor(request.workspaceId);
       final updatedPolicy = _policyAfterAllowAlways(existing, request);
-      final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
-        ..[updatedPolicy.workspaceId] = updatedPolicy;
+      final policies = Map<String, WorkspacePolicy>.from(
+        state.policiesByWorkspace,
+      )..[updatedPolicy.workspaceId] = updatedPolicy;
       state = state.copyWith(policiesByWorkspace: policies);
       await _persistPolicies();
     }
@@ -1046,8 +1099,9 @@ class AppController extends StateNotifier<AppState> {
       updatedAt: DateTime.now(),
     );
 
-    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
-      ..[workspaceId] = policy;
+    final policies = Map<String, WorkspacePolicy>.from(
+      state.policiesByWorkspace,
+    )..[workspaceId] = policy;
 
     state = state.copyWith(
       policiesByWorkspace: policies,
@@ -1065,7 +1119,10 @@ class AppController extends StateNotifier<AppState> {
       clearCodexExecutablePath: pathText.isEmpty,
     );
 
-    state = state.copyWith(settings: settings, statusMessage: 'Codex path updated.');
+    state = state.copyWith(
+      settings: settings,
+      statusMessage: 'Codex path updated.',
+    );
     await _persistSettings();
 
     for (final workspace in state.workspaces) {
@@ -1100,10 +1157,16 @@ class AppController extends StateNotifier<AppState> {
     final text = token.trim();
     if (text.isEmpty) {
       await _security.clearCodexToken();
-      state = state.copyWith(hasStoredSecret: false, statusMessage: 'Secret cleared.');
+      state = state.copyWith(
+        hasStoredSecret: false,
+        statusMessage: 'Secret cleared.',
+      );
     } else {
       await _security.saveCodexToken(text);
-      state = state.copyWith(hasStoredSecret: true, statusMessage: 'Secret stored.');
+      state = state.copyWith(
+        hasStoredSecret: true,
+        statusMessage: 'Secret stored.',
+      );
     }
   }
 
@@ -1146,7 +1209,9 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> restartCodexForWorkspace(String workspaceId) async {
     await _supervisor.restartForWorkspace(workspaceId);
-    state = state.copyWith(statusMessage: 'Codex process restarted for workspace.');
+    state = state.copyWith(
+      statusMessage: 'Codex process restarted for workspace.',
+    );
   }
 
   Future<void> clearStatusMessage() async {
@@ -1196,9 +1261,11 @@ class AppController extends StateNotifier<AppState> {
       return;
     }
 
-    final method = payload['method']?.toString() ?? payload['event']?.toString();
+    final method =
+        payload['method']?.toString() ?? payload['event']?.toString();
     final params = Map<String, dynamic>.from(payload['params'] as Map? ?? {});
-    final threadId = params['thread_id']?.toString() ??
+    final threadId =
+        params['thread_id']?.toString() ??
         params['threadId']?.toString() ??
         payload['thread_id']?.toString() ??
         payload['threadId']?.toString() ??
@@ -1206,15 +1273,19 @@ class AppController extends StateNotifier<AppState> {
         'system';
 
     if (method == 'thread/list.updated' || method == 'thread.updated') {
-      final threadsRaw = (params['threads'] as List? ?? const []);
-      final threads = threadsRaw
-          .whereType<Map>()
-          .map((value) =>
-              ThreadSummary.fromJson(Map<String, dynamic>.from(value)))
-          .toList();
-      if (threads.isNotEmpty) {
-        final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
-          ..[workspaceId] = threads;
+      final threadsRaw = params['threads'];
+      if (threadsRaw is List) {
+        final workspacePath = state.workspaces
+            .where((workspace) => workspace.id == workspaceId)
+            .firstOrNull
+            ?.path;
+        final threads = _parseThreadListEntries(
+          threadsRaw,
+          workspacePath: workspacePath,
+        ).toList();
+        final updated = Map<String, List<ThreadSummary>>.from(
+          state.threadsByWorkspace,
+        )..[workspaceId] = threads;
         state = state.copyWith(threadsByWorkspace: updated);
         unawaited(_persistThreads());
       }
@@ -1222,7 +1293,8 @@ class AppController extends StateNotifier<AppState> {
     }
 
     if (method?.contains('approval') == true) {
-      final target = params['target']?.toString() ?? params['path']?.toString() ?? '';
+      final target =
+          params['target']?.toString() ?? params['path']?.toString() ?? '';
       final request = ApprovalRequest(
         id: params['id']?.toString() ?? _uuid.v4(),
         workspaceId: workspaceId,
@@ -1245,25 +1317,21 @@ class AppController extends StateNotifier<AppState> {
     }
 
     TimelineEventType eventType = TimelineEventType.system;
-    String message = payload['message']?.toString() ?? payload['text']?.toString() ?? '';
-
     if (method?.contains('tool') == true) {
       eventType = TimelineEventType.toolCall;
-      message = message.isEmpty
-          ? (params['tool']?.toString() ?? 'Tool event')
-          : message;
     } else if (method?.contains('error') == true || payload['error'] != null) {
       eventType = TimelineEventType.error;
-      message = message.isEmpty ? jsonEncode(payload['error']) : message;
     } else if (method?.contains('agent') == true) {
       eventType = TimelineEventType.agentMessage;
     } else if (method?.contains('user') == true) {
       eventType = TimelineEventType.userMessage;
     }
-
-    if (message.isEmpty) {
-      message = jsonEncode(payload);
-    }
+    final message = _extractServerEventMessage(
+      payload: payload,
+      params: params,
+      method: method,
+      eventType: eventType,
+    );
 
     final event = TimelineEvent(
       id: _uuid.v4(),
@@ -1273,10 +1341,7 @@ class AppController extends StateNotifier<AppState> {
       timestamp: serverEvent.timestamp,
       message: message,
       rawJson: serverEvent.rawLine,
-      metadata: {
-        'method': method,
-        'params': params,
-      },
+      metadata: {'method': method, 'params': params},
     );
     _appendTimelineEvent(event);
   }
@@ -1286,15 +1351,18 @@ class AppController extends StateNotifier<AppState> {
     required String threadId,
     required Map<String, dynamic> payload,
   }) {
-    final filePath = payload['file']?.toString() ??
+    final filePath =
+        payload['file']?.toString() ??
         payload['path']?.toString() ??
         payload['file_path']?.toString();
     if (filePath == null || filePath.trim().isEmpty) {
       return;
     }
 
-    final before = payload['before']?.toString() ?? payload['original']?.toString() ?? '';
-    final after = payload['after']?.toString() ?? payload['proposed']?.toString() ?? '';
+    final before =
+        payload['before']?.toString() ?? payload['original']?.toString() ?? '';
+    final after =
+        payload['after']?.toString() ?? payload['proposed']?.toString() ?? '';
 
     final change = ProposedChange(
       id: payload['id']?.toString() ?? _uuid.v4(),
@@ -1307,8 +1375,9 @@ class AppController extends StateNotifier<AppState> {
       baseContentHash: _contentHash(before),
     );
 
-    final existingIndex =
-        state.proposedChanges.indexWhere((item) => item.id == change.id);
+    final existingIndex = state.proposedChanges.indexWhere(
+      (item) => item.id == change.id,
+    );
     final changes = [...state.proposedChanges];
     if (existingIndex >= 0) {
       changes[existingIndex] = change;
@@ -1373,33 +1442,99 @@ class AppController extends StateNotifier<AppState> {
     unawaited(_persistWorkspaces());
   }
 
-  Iterable<ThreadSummary> _parseThreadList(Map<String, dynamic> response) sync* {
+  Iterable<ThreadSummary> _parseThreadList(
+    Map<String, dynamic> response, {
+    String? workspacePath,
+  }) sync* {
     final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
-    final list = (result['threads'] as List? ?? response['threads'] as List? ?? const []);
+    final list =
+        (result['data'] as List? ??
+        result['threads'] as List? ??
+        response['threads'] as List? ??
+        const []);
+    yield* _parseThreadListEntries(list, workspacePath: workspacePath);
+  }
+
+  Iterable<ThreadSummary> _parseThreadListEntries(
+    Iterable<dynamic> list, {
+    String? workspacePath,
+  }) sync* {
+    final normalizedWorkspacePath = workspacePath == null
+        ? null
+        : _normalizePathForComparison(workspacePath);
     for (final item in list) {
       if (item is! Map) {
         continue;
       }
       final map = Map<String, dynamic>.from(item);
-      final id = map['id']?.toString() ?? map['thread_id']?.toString();
+      if (normalizedWorkspacePath != null &&
+          !_threadBelongsToWorkspace(
+            map,
+            normalizedWorkspacePath: normalizedWorkspacePath,
+          )) {
+        continue;
+      }
+      final id =
+          map['id']?.toString() ??
+          map['threadId']?.toString() ??
+          map['thread_id']?.toString();
       if (id == null || id.isEmpty) {
         continue;
       }
-      final updatedAt = DateTime.tryParse(map['updated_at']?.toString() ?? '') ??
+      final updatedAt =
+          _parseFlexibleDateTime(
+            map['updatedAt'] ?? map['updated_at'] ?? map['createdAt'],
+          ) ??
           DateTime.now();
-      final statusRaw = map['status']?.toString() ?? 'idle';
-      final status = ThreadStatus.values.firstWhere(
-        (value) => value.name == statusRaw,
-        orElse: () => ThreadStatus.idle,
-      );
+      final statusRaw = map['status']?.toString().toLowerCase() ?? 'idle';
+      final status = switch (statusRaw) {
+        'active' || 'in_progress' || 'inprogress' => ThreadStatus.active,
+        'completed' => ThreadStatus.completed,
+        'failed' || 'error' => ThreadStatus.failed,
+        _ => ThreadStatus.idle,
+      };
+      final previewText =
+          map['preview']?.toString() ?? map['summary']?.toString() ?? '';
       yield ThreadSummary(
         id: id,
-        title: map['title']?.toString() ?? 'Thread $id',
+        title:
+            map['title']?.toString() ??
+            (previewText.trim().isNotEmpty
+                ? previewText.trim().split('\n').first
+                : 'Thread $id'),
         status: status,
         updatedAt: updatedAt,
-        preview: map['preview']?.toString() ?? map['summary']?.toString(),
+        preview: previewText.isEmpty ? null : previewText,
       );
     }
+  }
+
+  bool _threadBelongsToWorkspace(
+    Map<String, dynamic> thread, {
+    required String normalizedWorkspacePath,
+  }) {
+    final rawCwd =
+        thread['cwd']?.toString() ??
+        thread['workspacePath']?.toString() ??
+        thread['workspace_path']?.toString();
+    if (rawCwd == null || rawCwd.trim().isEmpty) {
+      return true;
+    }
+
+    final normalizedThreadPath = _normalizePathForComparison(rawCwd);
+    return normalizedThreadPath == normalizedWorkspacePath ||
+        normalizedThreadPath.startsWith('$normalizedWorkspacePath/');
+  }
+
+  String _normalizePathForComparison(String rawPath) {
+    var normalized = p.normalize(rawPath.trim()).replaceAll('\\', '/');
+    while (normalized.length > 1 && normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    if (Platform.isWindows) {
+      return normalized.toLowerCase();
+    }
+    return normalized;
   }
 
   List<TimelineEvent> _parseTimelineFromResumeResponse({
@@ -1408,43 +1543,234 @@ class AppController extends StateNotifier<AppState> {
     required Map<String, dynamic> response,
   }) {
     final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
-    final rawEvents = (result['events'] as List? ?? const []).whereType<Map>().toList();
+    final thread = Map<String, dynamic>.from(
+      result['thread'] as Map? ?? const <String, dynamic>{},
+    );
+    final rawTurns = (thread['turns'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    final events = <TimelineEvent>[];
 
-    return rawEvents.map((raw) {
-      final map = Map<String, dynamic>.from(raw);
-      final kind = map['type']?.toString() ?? map['role']?.toString() ?? 'system';
-      final eventType = switch (kind) {
-        'user' || 'userMessage' => TimelineEventType.userMessage,
-        'assistant' || 'agent' || 'agentMessage' => TimelineEventType.agentMessage,
-        'tool' || 'toolCall' => TimelineEventType.toolCall,
-        'diff' => TimelineEventType.diff,
-        'approval' => TimelineEventType.approval,
-        'error' => TimelineEventType.error,
-        _ => TimelineEventType.system,
-      };
-
-      final message = map['message']?.toString() ??
-          map['text']?.toString() ??
-          map['content']?.toString() ??
-          jsonEncode(map);
-
-      final timestamp = DateTime.tryParse(map['timestamp']?.toString() ?? '') ??
+    for (final rawTurn in rawTurns) {
+      final turn = Map<String, dynamic>.from(rawTurn);
+      final turnId = turn['id']?.toString() ?? _uuid.v4();
+      final timestamp =
+          _parseFlexibleDateTime(
+            turn['updatedAt'] ?? turn['createdAt'] ?? turn['timestamp'],
+          ) ??
           DateTime.now();
+      final rawItems = (turn['items'] as List? ?? const []).whereType<Map>();
+      for (final rawItem in rawItems) {
+        final item = Map<String, dynamic>.from(rawItem);
+        final kind = item['type']?.toString() ?? 'system';
+        final eventType = switch (kind) {
+          'user' || 'userMessage' => TimelineEventType.userMessage,
+          'assistant' ||
+          'agent' ||
+          'agentMessage' => TimelineEventType.agentMessage,
+          'tool' ||
+          'toolCall' ||
+          'commandExecution' ||
+          'mcpToolCall' => TimelineEventType.toolCall,
+          'diff' || 'fileChange' => TimelineEventType.diff,
+          'approval' => TimelineEventType.approval,
+          'error' => TimelineEventType.error,
+          _ => TimelineEventType.system,
+        };
 
-      return TimelineEvent(
-        id: map['id']?.toString() ?? _uuid.v4(),
-        workspaceId: workspaceId,
-        threadId: threadId,
-        type: eventType,
-        timestamp: timestamp,
-        message: message,
-        rawJson: jsonEncode(map),
-      );
-    }).toList();
+        String message = switch (kind) {
+          'userMessage' => _parseUserMessageContent(item['content']),
+          'agentMessage' => item['text']?.toString() ?? '',
+          'reasoning' => (item['summary'] as List? ?? const []).join('\n'),
+          'commandExecution' => item['command']?.toString() ?? '',
+          'fileChange' => 'Proposed file changes',
+          _ => _extractTimelineItemMessage(item, kind),
+        };
+        if (message.trim().isEmpty) {
+          message = _fallbackTimelineItemMessage(kind);
+        }
+
+        events.add(
+          TimelineEvent(
+            id: item['id']?.toString() ?? _uuid.v4(),
+            workspaceId: workspaceId,
+            threadId: threadId,
+            type: eventType,
+            timestamp: timestamp,
+            message: message,
+            rawJson: jsonEncode(item),
+            metadata: {'turnId': turnId, 'itemType': kind},
+          ),
+        );
+      }
+    }
+
+    return events;
+  }
+
+  DateTime? _parseFlexibleDateTime(Object? raw) {
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(raw.toInt() * 1000);
+    }
+    final value = raw?.toString();
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+    final unix = int.tryParse(value.trim());
+    if (unix != null) {
+      return DateTime.fromMillisecondsSinceEpoch(unix * 1000);
+    }
+    return DateTime.tryParse(value);
+  }
+
+  String _parseUserMessageContent(Object? rawContent) {
+    final parts = <String>[];
+    final content = rawContent is List
+        ? rawContent.whereType<Map>()
+        : const <Map>[];
+    for (final entry in content) {
+      final map = Map<String, dynamic>.from(entry);
+      final text = map['text']?.toString();
+      if (text != null && text.trim().isNotEmpty) {
+        parts.add(text.trim());
+      }
+    }
+    return parts.join('\n');
+  }
+
+  String _extractServerEventMessage({
+    required Map<String, dynamic> payload,
+    required Map<String, dynamic> params,
+    required String? method,
+    required TimelineEventType eventType,
+  }) {
+    final direct = _firstNonEmptyString([
+      payload['message'],
+      payload['text'],
+      params['message'],
+      params['text'],
+    ]);
+    if (direct != null) {
+      return direct;
+    }
+
+    if (eventType == TimelineEventType.error) {
+      final error = payload['error'];
+      if (error is Map) {
+        final code = error['code']?.toString().trim();
+        final detail = _firstNonEmptyString([
+          error['message'],
+          error['details'],
+          error['detail'],
+        ]);
+        if (detail != null && code != null && code.isNotEmpty) {
+          return 'Error $code: $detail';
+        }
+        if (detail != null) {
+          return detail;
+        }
+      } else if (error != null) {
+        final text = error.toString().trim();
+        if (text.isNotEmpty) {
+          return text;
+        }
+      }
+      return method == null ? 'Error event' : 'Error event: $method';
+    }
+
+    if (eventType == TimelineEventType.toolCall) {
+      final tool = _firstNonEmptyString([
+        params['tool'],
+        params['name'],
+        payload['tool'],
+        payload['name'],
+      ]);
+      return tool == null ? 'Tool event' : 'Tool call: $tool';
+    }
+
+    final eventName = method?.trim();
+    if (eventName != null && eventName.isNotEmpty) {
+      return 'Event: $eventName';
+    }
+
+    return switch (eventType) {
+      TimelineEventType.userMessage => 'User message',
+      TimelineEventType.agentMessage => 'Assistant message',
+      TimelineEventType.diff => 'File change event',
+      TimelineEventType.approval => 'Approval event',
+      TimelineEventType.system => 'System event',
+      _ => 'Event',
+    };
+  }
+
+  String _extractTimelineItemMessage(Map<String, dynamic> item, String kind) {
+    final direct = _firstNonEmptyString([
+      item['message'],
+      item['text'],
+      item['output'],
+      item['result'],
+      item['reason'],
+    ]);
+    if (direct != null) {
+      return direct;
+    }
+
+    final content = item['content'];
+    if (content is String && content.trim().isNotEmpty) {
+      return content.trim();
+    }
+    if (content is List) {
+      final parsed = _parseUserMessageContent(content);
+      if (parsed.trim().isNotEmpty) {
+        return parsed.trim();
+      }
+    }
+
+    if (kind == 'tool' || kind == 'toolCall' || kind == 'mcpToolCall') {
+      final tool = _firstNonEmptyString([item['tool'], item['name']]);
+      return tool == null ? 'Tool event' : 'Tool call: $tool';
+    }
+    if (kind == 'commandExecution') {
+      final command = _firstNonEmptyString([item['command']]);
+      return command == null ? 'Command executed' : 'Ran command: $command';
+    }
+    if (kind == 'reasoning') {
+      final summary = (item['summary'] as List? ?? const [])
+          .map((entry) => entry.toString().trim())
+          .where((entry) => entry.isNotEmpty)
+          .join('\n');
+      if (summary.isNotEmpty) {
+        return summary;
+      }
+    }
+
+    return _fallbackTimelineItemMessage(kind);
+  }
+
+  String _fallbackTimelineItemMessage(String kind) {
+    return switch (kind) {
+      'fileChange' || 'diff' => 'Proposed file changes',
+      'approval' => 'Approval requested',
+      'error' => 'Error event',
+      'reasoning' => 'Reasoning',
+      _ => 'System event',
+    };
+  }
+
+  String? _firstNonEmptyString(Iterable<Object?> values) {
+    for (final value in values) {
+      final text = value?.toString().trim() ?? '';
+      if (text.isNotEmpty) {
+        return text;
+      }
+    }
+    return null;
   }
 
   void _upsertThread(String workspaceId, ThreadSummary thread) {
-    final list = [...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[])];
+    final list = [
+      ...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[]),
+    ];
     final index = list.indexWhere((item) => item.id == thread.id);
     if (index >= 0) {
       list[index] = thread;
@@ -1452,17 +1778,21 @@ class AppController extends StateNotifier<AppState> {
       list.insert(0, thread);
     }
 
-    final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
-      ..[workspaceId] = list;
+    final updated = Map<String, List<ThreadSummary>>.from(
+      state.threadsByWorkspace,
+    )..[workspaceId] = list;
     state = state.copyWith(threadsByWorkspace: updated);
     unawaited(_persistThreads());
   }
 
   void _removeThread(String workspaceId, String threadId) {
-    final list = [...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[])];
+    final list = [
+      ...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[]),
+    ];
     list.removeWhere((item) => item.id == threadId);
-    final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
-      ..[workspaceId] = list;
+    final updated = Map<String, List<ThreadSummary>>.from(
+      state.threadsByWorkspace,
+    )..[workspaceId] = list;
     state = state.copyWith(threadsByWorkspace: updated);
     unawaited(_persistThreads());
   }
@@ -1481,7 +1811,9 @@ class AppController extends StateNotifier<AppState> {
 
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final sanitizedPath = filePath.replaceAll(RegExp(r'[\\/:]'), '__');
-    final backupFile = File(p.join(backupRoot.path, '${timestamp}_$sanitizedPath.bak'));
+    final backupFile = File(
+      p.join(backupRoot.path, '${timestamp}_$sanitizedPath.bak'),
+    );
     await backupFile.writeAsString(content, flush: true);
 
     _latestBackupByFile[_backupKey(workspaceId, filePath)] = backupFile.path;
@@ -1563,7 +1895,11 @@ class AppController extends StateNotifier<AppState> {
     return current.copyWith(updatedAt: DateTime.now());
   }
 
-  Future<void> _addAudit(String workspaceId, String action, String details) async {
+  Future<void> _addAudit(
+    String workspaceId,
+    String action,
+    String details,
+  ) async {
     final entry = AuditEntry(
       id: _uuid.v4(),
       workspaceId: workspaceId,
@@ -1582,8 +1918,9 @@ class AppController extends StateNotifier<AppState> {
     if (state.policiesByWorkspace.containsKey(workspaceId)) {
       return;
     }
-    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
-      ..[workspaceId] = WorkspacePolicy.defaultFor(workspaceId);
+    final policies = Map<String, WorkspacePolicy>.from(
+      state.policiesByWorkspace,
+    )..[workspaceId] = WorkspacePolicy.defaultFor(workspaceId);
     state = state.copyWith(policiesByWorkspace: policies);
     await _persistPolicies();
   }
@@ -1651,7 +1988,9 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> _persistGitSnapshots() {
-    return _persistence.saveGitSnapshots(state.gitSnapshotsByWorkspace.values.toList());
+    return _persistence.saveGitSnapshots(
+      state.gitSnapshotsByWorkspace.values.toList(),
+    );
   }
 
   Future<void> _persistSettings() {
@@ -1668,4 +2007,5 @@ extension<T> on Iterable<T> {
   }
 }
 
-String _timelineKey(String workspaceId, String threadId) => '$workspaceId::$threadId';
+String _timelineKey(String workspaceId, String threadId) =>
+    '$workspaceId::$threadId';

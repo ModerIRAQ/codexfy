@@ -6,9 +6,12 @@ class DoctorService {
   const DoctorService();
 
   Future<DependencyReport> runChecks({String? codexExecutablePath}) async {
-    final codexCheck = await _checkCodex(codexExecutablePath: codexExecutablePath);
-    final codexAppServerCheck =
-        await _checkCodexAppServer(codexExecutablePath: codexExecutablePath);
+    final codexCheck = await _checkCodex(
+      codexExecutablePath: codexExecutablePath,
+    );
+    final codexAppServerCheck = await _checkCodexAppServer(
+      codexExecutablePath: codexExecutablePath,
+    );
     final gitCheck = await _checkGit();
 
     return DependencyReport(
@@ -20,9 +23,7 @@ class DoctorService {
   }
 
   Future<DependencyCheck> _checkCodex({String? codexExecutablePath}) async {
-    final executable = codexExecutablePath?.trim().isNotEmpty == true
-        ? codexExecutablePath!.trim()
-        : 'codex';
+    final executable = _resolveExecutable(codexExecutablePath);
 
     try {
       final exists = codexExecutablePath?.trim().isNotEmpty == true
@@ -38,7 +39,7 @@ class DoctorService {
         );
       }
 
-      final result = await Process.run(executable, ['--version']);
+      final result = await _runExecutable(executable, ['--version']);
       if (result.exitCode != 0) {
         return DependencyCheck(
           name: 'codex',
@@ -70,11 +71,9 @@ class DoctorService {
   Future<DependencyCheck> _checkCodexAppServer({
     String? codexExecutablePath,
   }) async {
-    final executable = codexExecutablePath?.trim().isNotEmpty == true
-        ? codexExecutablePath!.trim()
-        : 'codex';
+    final executable = _resolveExecutable(codexExecutablePath);
     try {
-      final result = await Process.run(executable, ['app-server', '--help']);
+      final result = await _runExecutable(executable, ['app-server', '--help']);
       if (result.exitCode == 0) {
         return const DependencyCheck(
           name: 'codex app-server',
@@ -149,5 +148,24 @@ class DoctorService {
     final command = Platform.isWindows ? 'where' : 'which';
     final result = await Process.run(command, [executable]);
     return result.exitCode == 0;
+  }
+
+  String _resolveExecutable(String? rawPath) {
+    final raw = rawPath?.trim();
+    if (raw == null || raw.isEmpty) {
+      return 'codex';
+    }
+    if ((raw.startsWith('"') && raw.endsWith('"')) ||
+        (raw.startsWith("'") && raw.endsWith("'"))) {
+      return raw.substring(1, raw.length - 1).trim();
+    }
+    return raw;
+  }
+
+  Future<ProcessResult> _runExecutable(
+    String executable,
+    List<String> arguments,
+  ) {
+    return Process.run(executable, arguments, runInShell: Platform.isWindows);
   }
 }

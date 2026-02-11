@@ -1,11 +1,11 @@
 
 ---
 
-# Codex Desktop (Flutter) — Product Requirements & Build Plan
+# codexfy — Product Requirements & Build Plan
 
 ## 1. Overview
 
-**Product Name:** Codex Desktop (Flutter)
+**Product Name:** codexfy
 **Platform:** Windows (native-first)
 **UI Framework:** Flutter Desktop
 **Backend Engine:** OpenAI Codex App Server (stdio JSONL / JSON-RPC)
