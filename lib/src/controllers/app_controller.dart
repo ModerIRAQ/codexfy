@@ -1,0 +1,1671 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+
+import '../models/models.dart';
+import '../services/codex_process_service.dart';
+import '../services/doctor_service.dart';
+import '../services/git_service.dart';
+import '../services/logging_service.dart';
+import '../services/persistence_service.dart';
+import '../services/security_service.dart';
+
+final appControllerProvider =
+    StateNotifierProvider<AppController, AppState>((ref) {
+  final controller = AppController(
+    persistence: PersistenceService(),
+    logging: LoggingService(),
+    doctor: const DoctorService(),
+    git: const GitService(),
+    security: SecurityService(),
+  );
+  unawaited(controller.initialize());
+  ref.onDispose(controller.dispose);
+  return controller;
+});
+
+class AppState {
+  const AppState({
+    required this.initializing,
+    required this.loading,
+    required this.doctorRunning,
+    required this.sendingMessage,
+    required this.exportingDiagnostics,
+    required this.dependencyReport,
+    required this.workspaces,
+    required this.selectedWorkspaceId,
+    required this.threadsByWorkspace,
+    required this.selectedThreadId,
+    required this.timelineByThread,
+    required this.proposedChanges,
+    required this.approvals,
+    required this.policiesByWorkspace,
+    required this.gitSnapshotsByWorkspace,
+    required this.settings,
+    required this.rawProtocolLines,
+    required this.codexStatusByWorkspace,
+    required this.auditEntries,
+    required this.lastError,
+    required this.statusMessage,
+    required this.selectedGitDiffFile,
+    required this.gitDiffPreview,
+    required this.hasStoredSecret,
+  });
+
+  final bool initializing;
+  final bool loading;
+  final bool doctorRunning;
+  final bool sendingMessage;
+  final bool exportingDiagnostics;
+  final DependencyReport dependencyReport;
+  final List<Workspace> workspaces;
+  final String? selectedWorkspaceId;
+  final Map<String, List<ThreadSummary>> threadsByWorkspace;
+  final String? selectedThreadId;
+  final Map<String, List<TimelineEvent>> timelineByThread;
+  final List<ProposedChange> proposedChanges;
+  final List<ApprovalRequest> approvals;
+  final Map<String, WorkspacePolicy> policiesByWorkspace;
+  final Map<String, GitSnapshot> gitSnapshotsByWorkspace;
+  final AppSettings settings;
+  final List<String> rawProtocolLines;
+  final Map<String, CodexSessionStatus> codexStatusByWorkspace;
+  final List<AuditEntry> auditEntries;
+  final String? lastError;
+  final String? statusMessage;
+  final String? selectedGitDiffFile;
+  final String? gitDiffPreview;
+  final bool hasStoredSecret;
+
+  Workspace? get selectedWorkspace {
+    final selectedId = selectedWorkspaceId;
+    if (selectedId == null) {
+      return null;
+    }
+    for (final workspace in workspaces) {
+      if (workspace.id == selectedId) {
+        return workspace;
+      }
+    }
+    return null;
+  }
+
+  List<ThreadSummary> get selectedWorkspaceThreads {
+    final workspaceId = selectedWorkspaceId;
+    if (workspaceId == null) {
+      return const [];
+    }
+    return threadsByWorkspace[workspaceId] ?? const [];
+  }
+
+  List<TimelineEvent> timelineForThread(String workspaceId, String threadId) {
+    return timelineByThread[_timelineKey(workspaceId, threadId)] ?? const [];
+  }
+
+  List<TimelineEvent> get selectedTimeline {
+    final workspaceId = selectedWorkspaceId;
+    final threadId = selectedThreadId;
+    if (workspaceId == null || threadId == null) {
+      return const [];
+    }
+    return timelineForThread(workspaceId, threadId);
+  }
+
+  List<ProposedChange> get selectedWorkspaceChanges {
+    final workspaceId = selectedWorkspaceId;
+    if (workspaceId == null) {
+      return const [];
+    }
+    return proposedChanges
+        .where((change) => change.workspaceId == workspaceId)
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
+  List<ApprovalRequest> get pendingApprovals {
+    final workspaceId = selectedWorkspaceId;
+    return approvals
+        .where((approval) =>
+            approval.status == ApprovalDecision.pending &&
+            (workspaceId == null || approval.workspaceId == workspaceId))
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
+  AppState copyWith({
+    bool? initializing,
+    bool? loading,
+    bool? doctorRunning,
+    bool? sendingMessage,
+    bool? exportingDiagnostics,
+    DependencyReport? dependencyReport,
+    List<Workspace>? workspaces,
+    String? selectedWorkspaceId,
+    bool clearSelectedWorkspaceId = false,
+    Map<String, List<ThreadSummary>>? threadsByWorkspace,
+    String? selectedThreadId,
+    bool clearSelectedThreadId = false,
+    Map<String, List<TimelineEvent>>? timelineByThread,
+    List<ProposedChange>? proposedChanges,
+    List<ApprovalRequest>? approvals,
+    Map<String, WorkspacePolicy>? policiesByWorkspace,
+    Map<String, GitSnapshot>? gitSnapshotsByWorkspace,
+    AppSettings? settings,
+    List<String>? rawProtocolLines,
+    Map<String, CodexSessionStatus>? codexStatusByWorkspace,
+    List<AuditEntry>? auditEntries,
+    String? lastError,
+    bool clearLastError = false,
+    String? statusMessage,
+    bool clearStatusMessage = false,
+    String? selectedGitDiffFile,
+    bool clearSelectedGitDiffFile = false,
+    String? gitDiffPreview,
+    bool clearGitDiffPreview = false,
+    bool? hasStoredSecret,
+  }) {
+    return AppState(
+      initializing: initializing ?? this.initializing,
+      loading: loading ?? this.loading,
+      doctorRunning: doctorRunning ?? this.doctorRunning,
+      sendingMessage: sendingMessage ?? this.sendingMessage,
+      exportingDiagnostics: exportingDiagnostics ?? this.exportingDiagnostics,
+      dependencyReport: dependencyReport ?? this.dependencyReport,
+      workspaces: workspaces ?? this.workspaces,
+      selectedWorkspaceId: clearSelectedWorkspaceId
+          ? null
+          : (selectedWorkspaceId ?? this.selectedWorkspaceId),
+      threadsByWorkspace: threadsByWorkspace ?? this.threadsByWorkspace,
+      selectedThreadId: clearSelectedThreadId
+          ? null
+          : (selectedThreadId ?? this.selectedThreadId),
+      timelineByThread: timelineByThread ?? this.timelineByThread,
+      proposedChanges: proposedChanges ?? this.proposedChanges,
+      approvals: approvals ?? this.approvals,
+      policiesByWorkspace: policiesByWorkspace ?? this.policiesByWorkspace,
+      gitSnapshotsByWorkspace:
+          gitSnapshotsByWorkspace ?? this.gitSnapshotsByWorkspace,
+      settings: settings ?? this.settings,
+      rawProtocolLines: rawProtocolLines ?? this.rawProtocolLines,
+      codexStatusByWorkspace:
+          codexStatusByWorkspace ?? this.codexStatusByWorkspace,
+      auditEntries: auditEntries ?? this.auditEntries,
+      lastError: clearLastError ? null : (lastError ?? this.lastError),
+      statusMessage:
+          clearStatusMessage ? null : (statusMessage ?? this.statusMessage),
+      selectedGitDiffFile: clearSelectedGitDiffFile
+          ? null
+          : (selectedGitDiffFile ?? this.selectedGitDiffFile),
+      gitDiffPreview: clearGitDiffPreview
+          ? null
+          : (gitDiffPreview ?? this.gitDiffPreview),
+      hasStoredSecret: hasStoredSecret ?? this.hasStoredSecret,
+    );
+  }
+
+  factory AppState.initial() {
+    return AppState(
+      initializing: true,
+      loading: false,
+      doctorRunning: false,
+      sendingMessage: false,
+      exportingDiagnostics: false,
+      dependencyReport: DependencyReport.empty(),
+      workspaces: const [],
+      selectedWorkspaceId: null,
+      threadsByWorkspace: const {},
+      selectedThreadId: null,
+      timelineByThread: const {},
+      proposedChanges: const [],
+      approvals: const [],
+      policiesByWorkspace: const {},
+      gitSnapshotsByWorkspace: const {},
+      settings: const AppSettings(),
+      rawProtocolLines: const [],
+      codexStatusByWorkspace: const {},
+      auditEntries: const [],
+      lastError: null,
+      statusMessage: null,
+      selectedGitDiffFile: null,
+      gitDiffPreview: null,
+      hasStoredSecret: false,
+    );
+  }
+}
+
+class AppController extends StateNotifier<AppState> {
+  AppController({
+    required PersistenceService persistence,
+    required LoggingService logging,
+    required DoctorService doctor,
+    required GitService git,
+    required SecurityService security,
+  })  : _persistence = persistence,
+        _logging = logging,
+        _doctor = doctor,
+        _git = git,
+        _security = security,
+        _uuid = const Uuid(),
+        super(AppState.initial()) {
+    _supervisor = CodexProcessSupervisor(_logging);
+  }
+
+  final PersistenceService _persistence;
+  final LoggingService _logging;
+  final DoctorService _doctor;
+  final GitService _git;
+  final SecurityService _security;
+  final Uuid _uuid;
+
+  late final CodexProcessSupervisor _supervisor;
+  final Map<String, Completer<ApprovalDecision>> _approvalCompleters = {};
+  final Map<String, String> _latestBackupByFile = {};
+
+  StreamSubscription<CodexServerEvent>? _eventSubscription;
+  StreamSubscription<CodexSessionStatus>? _statusSubscription;
+  StreamSubscription<String>? _protocolSubscription;
+
+  Future<void> initialize() async {
+    try {
+      await _persistence.initialize();
+      await _logging.initialize();
+
+      final loaded = await _persistence.loadState();
+      final policiesMap = <String, WorkspacePolicy>{
+        for (final policy in loaded.policies) policy.workspaceId: policy,
+      };
+      final gitMap = <String, GitSnapshot>{
+        for (final snapshot in loaded.gitSnapshots) snapshot.workspaceId: snapshot,
+      };
+
+      final selectedWorkspaceId = loaded.workspaces.isNotEmpty
+          ? loaded.workspaces.first.id
+          : null;
+      final initialThreads = selectedWorkspaceId == null
+          ? const <ThreadSummary>[]
+          : loaded.threadsByWorkspace[selectedWorkspaceId] ?? const [];
+
+      state = state.copyWith(
+        initializing: false,
+        workspaces: loaded.workspaces,
+        selectedWorkspaceId: selectedWorkspaceId,
+        threadsByWorkspace: loaded.threadsByWorkspace,
+        selectedThreadId: initialThreads.isNotEmpty ? initialThreads.first.id : null,
+        timelineByThread: loaded.timelineByThread,
+        proposedChanges: loaded.proposedChanges,
+        approvals: loaded.approvals,
+        policiesByWorkspace: policiesMap,
+        gitSnapshotsByWorkspace: gitMap,
+        settings: loaded.settings,
+        auditEntries: loaded.auditEntries,
+        rawProtocolLines: _logging.recentProtocolLines,
+        clearLastError: true,
+      );
+
+      final token = await _security.readCodexToken();
+      state = state.copyWith(hasStoredSecret: token != null && token.isNotEmpty);
+
+      _eventSubscription = _supervisor.events.listen(_handleServerEvent);
+      _statusSubscription = _supervisor.statuses.listen((status) {
+        final updated = Map<String, CodexSessionStatus>.from(
+          state.codexStatusByWorkspace,
+        )..[status.workspaceId] = status;
+        state = state.copyWith(codexStatusByWorkspace: updated);
+      });
+      _protocolSubscription = _logging.protocolStream.listen((line) {
+        final lines = [...state.rawProtocolLines, line];
+        if (lines.length > 1200) {
+          lines.removeRange(0, lines.length - 1200);
+        }
+        state = state.copyWith(rawProtocolLines: lines);
+      });
+
+      await runDoctor();
+
+      for (final workspace in state.workspaces) {
+        await _ensurePolicy(workspace.id);
+        await _startSessionFor(workspace);
+        await refreshGit(workspace.id);
+      }
+
+      if (state.selectedWorkspaceId != null) {
+        await selectWorkspace(state.selectedWorkspaceId!);
+      }
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'App initialization failed.',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(
+        initializing: false,
+        lastError: error.toString(),
+      );
+    }
+  }
+
+  Future<void> runDoctor() async {
+    state = state.copyWith(doctorRunning: true, clearLastError: true);
+    try {
+      final report = await _doctor.runChecks(
+        codexExecutablePath: state.settings.codexExecutablePath,
+      );
+      state = state.copyWith(dependencyReport: report, doctorRunning: false);
+      await _logging.logApp('Doctor check completed. allGood=${report.allGood}');
+    } catch (error, stackTrace) {
+      await _logging.logError('Doctor check failed', error: error, stackTrace: stackTrace);
+      state = state.copyWith(doctorRunning: false, lastError: error.toString());
+    }
+  }
+
+  Future<void> pickAndAddWorkspace() async {
+    final selectedDirectory = await FilePicker.platform.getDirectoryPath();
+    if (selectedDirectory == null || selectedDirectory.trim().isEmpty) {
+      return;
+    }
+    await addWorkspace(selectedDirectory);
+  }
+
+  Future<void> addWorkspace(String workspacePath) async {
+    final normalized = p.normalize(workspacePath);
+    if (state.workspaces.any((workspace) => workspace.path == normalized)) {
+      state = state.copyWith(statusMessage: 'Workspace already exists: $normalized');
+      return;
+    }
+
+    final workspace = Workspace(
+      id: _uuid.v4(),
+      path: normalized,
+      createdAt: DateTime.now(),
+      lastActivityAt: DateTime.now(),
+    );
+
+    final workspaces = [...state.workspaces, workspace];
+    state = state.copyWith(
+      workspaces: workspaces,
+      selectedWorkspaceId: workspace.id,
+      clearSelectedThreadId: true,
+      statusMessage: 'Workspace added: $normalized',
+      clearLastError: true,
+    );
+
+    await _persistWorkspaces();
+    await _ensurePolicy(workspace.id);
+    await _startSessionFor(workspace);
+    await refreshGit(workspace.id);
+    await loadThreads(workspace.id);
+  }
+
+  Future<void> removeWorkspace(String workspaceId) async {
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
+
+    if (workspace == null) {
+      return;
+    }
+
+    await _supervisor.stopForWorkspace(workspaceId);
+
+    final remaining =
+        state.workspaces.where((item) => item.id != workspaceId).toList();
+
+    final threadsByWorkspace = Map<String, List<ThreadSummary>>.from(
+      state.threadsByWorkspace,
+    )
+      ..remove(workspaceId);
+
+    final timelineByThread = Map<String, List<TimelineEvent>>.from(
+      state.timelineByThread,
+    )
+      ..removeWhere((key, _) => key.startsWith('$workspaceId::'));
+
+    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
+      ..remove(workspaceId);
+
+    final gitSnapshots = Map<String, GitSnapshot>.from(state.gitSnapshotsByWorkspace)
+      ..remove(workspaceId);
+
+    final approvals = state.approvals
+        .where((approval) => approval.workspaceId != workspaceId)
+        .toList();
+
+    final changes = state.proposedChanges
+        .where((change) => change.workspaceId != workspaceId)
+        .toList();
+
+    final audits =
+        state.auditEntries.where((entry) => entry.workspaceId != workspaceId).toList();
+
+    final selectedWorkspaceId = state.selectedWorkspaceId == workspaceId
+        ? (remaining.isNotEmpty ? remaining.first.id : null)
+        : state.selectedWorkspaceId;
+
+    final nextThreads = selectedWorkspaceId == null
+        ? const <ThreadSummary>[]
+        : threadsByWorkspace[selectedWorkspaceId] ?? const [];
+
+    state = state.copyWith(
+      workspaces: remaining,
+      threadsByWorkspace: threadsByWorkspace,
+      timelineByThread: timelineByThread,
+      policiesByWorkspace: policies,
+      gitSnapshotsByWorkspace: gitSnapshots,
+      approvals: approvals,
+      proposedChanges: changes,
+      auditEntries: audits,
+      selectedWorkspaceId: selectedWorkspaceId,
+      selectedThreadId: nextThreads.isNotEmpty ? nextThreads.first.id : null,
+      statusMessage: 'Removed workspace: ${workspace.path}',
+      clearLastError: true,
+    );
+
+    await _persistAll();
+    if (selectedWorkspaceId != null) {
+      await loadThreads(selectedWorkspaceId);
+    }
+  }
+
+  Future<void> selectWorkspace(String workspaceId) async {
+    if (!state.workspaces.any((workspace) => workspace.id == workspaceId)) {
+      return;
+    }
+
+    final selectedThreads = state.threadsByWorkspace[workspaceId] ?? const [];
+    state = state.copyWith(
+      selectedWorkspaceId: workspaceId,
+      selectedThreadId: selectedThreads.isNotEmpty ? selectedThreads.first.id : null,
+      clearLastError: true,
+      clearStatusMessage: true,
+    );
+
+    final workspace = state.selectedWorkspace;
+    if (workspace != null) {
+      await _startSessionFor(workspace);
+      await refreshGit(workspace.id);
+    }
+
+    await loadThreads(workspaceId);
+  }
+
+  Future<void> loadThreads(String workspaceId) async {
+    final workspace =
+        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/list',
+      );
+      final threads = _parseThreadList(response).toList();
+      if (threads.isEmpty) {
+        await _logging.logApp('thread/list returned empty for $workspaceId');
+      }
+
+      final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
+        ..[workspaceId] = threads;
+      final selectedThread =
+          threads.any((thread) => thread.id == state.selectedThreadId)
+              ? state.selectedThreadId
+              : (threads.isNotEmpty ? threads.first.id : null);
+
+      state = state.copyWith(
+        threadsByWorkspace: updated,
+        selectedThreadId: selectedThread,
+        clearLastError: true,
+      );
+      await _persistThreads();
+
+      if (selectedThread != null) {
+        await resumeThread(selectedThread);
+      }
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'thread/list failed for workspace $workspaceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> resumeThread(String threadId) async {
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    state = state.copyWith(selectedThreadId: threadId, clearLastError: true);
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/resume',
+        params: {'thread_id': threadId},
+      );
+      final timeline = _parseTimelineFromResumeResponse(
+        workspaceId: workspaceId,
+        threadId: threadId,
+        response: response,
+      );
+
+      final key = _timelineKey(workspaceId, threadId);
+      final timelineByThread = Map<String, List<TimelineEvent>>.from(
+        state.timelineByThread,
+      )..[key] = timeline;
+      state = state.copyWith(timelineByThread: timelineByThread);
+      await _persistTimeline();
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'thread/resume failed for $threadId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      final systemEvent = TimelineEvent(
+        id: _uuid.v4(),
+        workspaceId: workspaceId,
+        threadId: threadId,
+        type: TimelineEventType.error,
+        timestamp: DateTime.now(),
+        message: 'Unable to resume thread from app-server: $error',
+      );
+      _appendTimelineEvent(systemEvent);
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> createThread({String? initialPrompt}) async {
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final provisionalId = _uuid.v4();
+    final provisional = ThreadSummary(
+      id: provisionalId,
+      title: 'New Thread',
+      status: ThreadStatus.active,
+      updatedAt: now,
+      preview: initialPrompt,
+    );
+
+    _upsertThread(workspaceId, provisional);
+    state = state.copyWith(selectedThreadId: provisionalId);
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/new',
+        params: {
+          if (initialPrompt != null && initialPrompt.trim().isNotEmpty)
+            'prompt': initialPrompt.trim(),
+        },
+      );
+
+      final result =
+          Map<String, dynamic>.from(response['result'] as Map? ?? const {});
+      final actualThreadId =
+          result['thread_id']?.toString() ?? result['id']?.toString() ?? provisionalId;
+      final title = result['title']?.toString() ??
+          (initialPrompt?.trim().isNotEmpty == true
+              ? initialPrompt!.trim().split('\n').first
+              : 'New Thread');
+
+      final updated = provisional.copyWith(
+        id: actualThreadId,
+        title: title,
+        updatedAt: DateTime.now(),
+      );
+
+      _removeThread(workspaceId, provisionalId);
+      _upsertThread(workspaceId, updated);
+      state = state.copyWith(selectedThreadId: actualThreadId);
+
+      if (initialPrompt != null && initialPrompt.trim().isNotEmpty) {
+        await sendMessage(initialPrompt, threadId: actualThreadId);
+      }
+    } catch (_) {
+      if (initialPrompt != null && initialPrompt.trim().isNotEmpty) {
+        await sendMessage(initialPrompt, threadId: provisionalId);
+      }
+    }
+
+    await _persistThreads();
+  }
+
+  Future<void> sendMessage(String message, {String? threadId}) async {
+    final text = message.trim();
+    if (text.isEmpty) {
+      return;
+    }
+
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    final targetThreadId = threadId ?? state.selectedThreadId;
+    if (targetThreadId == null) {
+      await createThread(initialPrompt: text);
+      return;
+    }
+
+    final userEvent = TimelineEvent(
+      id: _uuid.v4(),
+      workspaceId: workspaceId,
+      threadId: targetThreadId,
+      type: TimelineEventType.userMessage,
+      timestamp: DateTime.now(),
+      message: text,
+    );
+    _appendTimelineEvent(userEvent);
+    state = state.copyWith(sendingMessage: true, clearLastError: true);
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/message',
+        params: {'thread_id': targetThreadId, 'message': text},
+      );
+
+      final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
+      final reply = result['message']?.toString() ?? result['text']?.toString();
+      if (reply != null && reply.trim().isNotEmpty) {
+        final event = TimelineEvent(
+          id: _uuid.v4(),
+          workspaceId: workspaceId,
+          threadId: targetThreadId,
+          type: TimelineEventType.agentMessage,
+          timestamp: DateTime.now(),
+          message: reply,
+          rawJson: jsonEncode(response),
+        );
+        _appendTimelineEvent(event);
+      }
+
+      final diffPayloads =
+          (result['diffs'] as List? ?? const []).whereType<Map>().toList();
+      for (final rawDiff in diffPayloads) {
+        final diff = Map<String, dynamic>.from(rawDiff);
+        _addChangeFromPayload(
+          workspaceId: workspaceId,
+          threadId: targetThreadId,
+          payload: diff,
+        );
+      }
+    } catch (error) {
+      final fallback = TimelineEvent(
+        id: _uuid.v4(),
+        workspaceId: workspaceId,
+        threadId: targetThreadId,
+        type: TimelineEventType.agentMessage,
+        timestamp: DateTime.now(),
+        message:
+            'app-server message endpoint unavailable; local fallback response recorded.\n\n$error',
+      );
+      _appendTimelineEvent(fallback);
+      await _logging.logApp('thread/message fallback triggered for $workspaceId');
+    } finally {
+      state = state.copyWith(sendingMessage: false);
+      await _persistTimeline();
+      await _persistChanges();
+    }
+  }
+
+  Future<void> refreshGit(String workspaceId) async {
+    final workspace =
+        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+
+    final snapshot = await _git.inspectWorkspace(
+      workspaceId: workspaceId,
+      workspacePath: workspace.path,
+    );
+
+    final updatedSnapshots = Map<String, GitSnapshot>.from(
+      state.gitSnapshotsByWorkspace,
+    )..[workspaceId] = snapshot;
+
+    final updatedWorkspaces = state.workspaces.map((item) {
+      if (item.id != workspaceId) {
+        return item;
+      }
+      return item.copyWith(
+        gitBranch: snapshot.branch,
+        gitDirty: snapshot.isDirty,
+        gitRoot: snapshot.gitRoot,
+        lastError: snapshot.error,
+        lastActivityAt: DateTime.now(),
+        clearLastError: snapshot.error == null,
+      );
+    }).toList();
+
+    state = state.copyWith(
+      gitSnapshotsByWorkspace: updatedSnapshots,
+      workspaces: updatedWorkspaces,
+    );
+
+    await _persistWorkspaces();
+    await _persistGitSnapshots();
+  }
+
+  Future<void> loadGitDiff(String filePath) async {
+    final workspace = state.selectedWorkspace;
+    if (workspace == null) {
+      return;
+    }
+    try {
+      final diff = await _git.diffForFile(
+        workspacePath: workspace.path,
+        filePath: filePath,
+      );
+      state = state.copyWith(
+        selectedGitDiffFile: filePath,
+        gitDiffPreview: diff.isEmpty ? '(No diff)' : diff,
+        clearLastError: true,
+      );
+    } catch (error) {
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> restoreGitFile(String filePath) async {
+    final workspace = state.selectedWorkspace;
+    if (workspace == null) {
+      return;
+    }
+
+    final decision = await _requestApproval(
+      workspaceId: workspace.id,
+      type: ApprovalType.gitOperation,
+      target: filePath,
+      reason: 'Restore file from git checkout state',
+    );
+    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+      return;
+    }
+
+    try {
+      await _git.restoreFile(workspacePath: workspace.path, filePath: filePath);
+      await _addAudit(
+        workspace.id,
+        'git_restore',
+        'Restored file via git: $filePath',
+      );
+      await refreshGit(workspace.id);
+      state = state.copyWith(
+        statusMessage: 'Restored $filePath',
+        clearLastError: true,
+        clearGitDiffPreview: true,
+        clearSelectedGitDiffFile: true,
+      );
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Git restore failed for $filePath',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> applyChange(String changeId) async {
+    final change =
+        state.proposedChanges.where((candidate) => candidate.id == changeId).firstOrNull;
+    if (change == null) {
+      return;
+    }
+
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == change.workspaceId)
+        .firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+
+    final relativePath = change.filePath;
+    final policy =
+        state.policiesByWorkspace[workspace.id] ?? WorkspacePolicy.defaultFor(workspace.id);
+
+    if (policy.readOnlyMode) {
+      await _markChangeConflict(change.id, 'Workspace is in read-only mode.');
+      return;
+    }
+
+    final decision = await _requestApproval(
+      workspaceId: workspace.id,
+      type: ApprovalType.fileWrite,
+      target: relativePath,
+      reason: 'Apply Codex proposed change to file.',
+      bypassApproval: policy.canWritePath(relativePath),
+    );
+    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+      return;
+    }
+
+    final file = _resolveWorkspaceFile(workspace.path, relativePath);
+
+    try {
+      final currentContent =
+          await file.exists() ? await file.readAsString() : '';
+      if (change.baseContentHash != null &&
+          change.baseContentHash != _contentHash(currentContent)) {
+        await _markChangeConflict(
+          change.id,
+          'File has changed since diff generation. Resolve conflicts before apply.',
+        );
+        return;
+      }
+
+      final backupPath = await _backupFile(
+        workspaceId: workspace.id,
+        workspacePath: workspace.path,
+        filePath: relativePath,
+        content: currentContent,
+      );
+
+      await file.parent.create(recursive: true);
+      await file.writeAsString(change.proposedContent, flush: true);
+
+      final updatedChanges = state.proposedChanges.map((item) {
+        if (item.id != change.id) {
+          return item;
+        }
+        return item.copyWith(
+          status: ChangeStatus.applied,
+          appliedAt: DateTime.now(),
+          clearRejectedAt: true,
+          clearConflictReason: true,
+        );
+      }).toList();
+
+      state = state.copyWith(
+        proposedChanges: updatedChanges,
+        statusMessage: 'Applied ${change.filePath}',
+        clearLastError: true,
+      );
+      await _persistChanges();
+      await _addAudit(
+        workspace.id,
+        'change_applied',
+        'Applied change ${change.id} to ${change.filePath}. Backup: $backupPath',
+      );
+      await refreshGit(workspace.id);
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Failed to apply change ${change.id}',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      await _markChangeConflict(change.id, 'Failed to apply change: $error');
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> rejectChange(String changeId) async {
+    final updatedChanges = state.proposedChanges.map((item) {
+      if (item.id != changeId) {
+        return item;
+      }
+      return item.copyWith(
+        status: ChangeStatus.rejected,
+        rejectedAt: DateTime.now(),
+        clearAppliedAt: true,
+      );
+    }).toList();
+
+    state = state.copyWith(proposedChanges: updatedChanges);
+    await _persistChanges();
+
+    final change =
+        state.proposedChanges.where((candidate) => candidate.id == changeId).firstOrNull;
+    if (change != null) {
+      await _addAudit(
+        change.workspaceId,
+        'change_rejected',
+        'Rejected change ${change.id} (${change.filePath})',
+      );
+    }
+  }
+
+  Future<void> rollbackFile(String workspaceId, String filePath) async {
+    final workspace =
+        state.workspaces.where((candidate) => candidate.id == workspaceId).firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+
+    final decision = await _requestApproval(
+      workspaceId: workspaceId,
+      type: ApprovalType.gitOperation,
+      target: filePath,
+      reason: 'Rollback file change',
+    );
+    if (decision == ApprovalDecision.denied || decision == ApprovalDecision.pending) {
+      return;
+    }
+
+    final tracked = await _git.isTrackedFile(
+      workspacePath: workspace.path,
+      filePath: filePath,
+    );
+
+    try {
+      if (tracked) {
+        await _git.restoreFile(workspacePath: workspace.path, filePath: filePath);
+      } else {
+        final backupKey = _backupKey(workspaceId, filePath);
+        final backupPath = _latestBackupByFile[backupKey];
+        if (backupPath == null) {
+          throw StateError('No backup available for $filePath');
+        }
+        final backupFile = File(backupPath);
+        if (!backupFile.existsSync()) {
+          throw StateError('Backup file not found: $backupPath');
+        }
+        final targetFile = _resolveWorkspaceFile(workspace.path, filePath);
+        await targetFile.parent.create(recursive: true);
+        await targetFile.writeAsString(await backupFile.readAsString(), flush: true);
+      }
+
+      await _addAudit(workspaceId, 'rollback', 'Rolled back file: $filePath');
+      await refreshGit(workspaceId);
+      state = state.copyWith(statusMessage: 'Rollback completed for $filePath');
+    } catch (error) {
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> resolveApproval(
+    String approvalId,
+    ApprovalDecision decision,
+  ) async {
+    final request =
+        state.approvals.where((approval) => approval.id == approvalId).firstOrNull;
+    if (request == null) {
+      return;
+    }
+
+    final updatedApprovals = state.approvals.map((approval) {
+      if (approval.id != approvalId) {
+        return approval;
+      }
+      return approval.copyWith(status: decision, resolvedAt: DateTime.now());
+    }).toList();
+
+    state = state.copyWith(approvals: updatedApprovals);
+    await _persistApprovals();
+
+    if (decision == ApprovalDecision.allowAlways) {
+      final existing = state.policiesByWorkspace[request.workspaceId] ??
+          WorkspacePolicy.defaultFor(request.workspaceId);
+      final updatedPolicy = _policyAfterAllowAlways(existing, request);
+      final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
+        ..[updatedPolicy.workspaceId] = updatedPolicy;
+      state = state.copyWith(policiesByWorkspace: policies);
+      await _persistPolicies();
+    }
+
+    await _addAudit(
+      request.workspaceId,
+      'approval_${decision.name}',
+      '${request.type.name}: ${request.target}',
+    );
+
+    final completer = _approvalCompleters.remove(approvalId);
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(decision);
+    }
+  }
+
+  Future<void> updatePolicy({
+    required String workspaceId,
+    required bool readOnlyMode,
+    required String allowedPathsCsv,
+    required String allowedCommandsCsv,
+  }) async {
+    final allowedPaths = _csvToList(allowedPathsCsv);
+    final allowedCommands = _csvToList(allowedCommandsCsv);
+
+    final policy = WorkspacePolicy(
+      workspaceId: workspaceId,
+      readOnlyMode: readOnlyMode,
+      allowedPaths: allowedPaths,
+      allowedCommands: allowedCommands,
+      updatedAt: DateTime.now(),
+    );
+
+    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
+      ..[workspaceId] = policy;
+
+    state = state.copyWith(
+      policiesByWorkspace: policies,
+      statusMessage: 'Policy updated for workspace.',
+    );
+
+    await _persistPolicies();
+    await _addAudit(workspaceId, 'policy_update', jsonEncode(policy.toJson()));
+  }
+
+  Future<void> updateCodexExecutablePath(String pathValue) async {
+    final pathText = pathValue.trim();
+    final settings = state.settings.copyWith(
+      codexExecutablePath: pathText.isEmpty ? null : pathText,
+      clearCodexExecutablePath: pathText.isEmpty,
+    );
+
+    state = state.copyWith(settings: settings, statusMessage: 'Codex path updated.');
+    await _persistSettings();
+
+    for (final workspace in state.workspaces) {
+      await _supervisor.restartForWorkspace(workspace.id);
+    }
+
+    await runDoctor();
+  }
+
+  Future<void> toggleRawProtocol(bool enabled) async {
+    final settings = state.settings.copyWith(showRawProtocol: enabled);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> setTimelineSearch(String value) async {
+    final settings = state.settings.copyWith(timelineSearch: value);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> setTimelineFilter(TimelineEventType? filter) async {
+    final settings = state.settings.copyWith(
+      selectedFilter: filter,
+      clearSelectedFilter: filter == null,
+    );
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> saveSecret(String token) async {
+    final text = token.trim();
+    if (text.isEmpty) {
+      await _security.clearCodexToken();
+      state = state.copyWith(hasStoredSecret: false, statusMessage: 'Secret cleared.');
+    } else {
+      await _security.saveCodexToken(text);
+      state = state.copyWith(hasStoredSecret: true, statusMessage: 'Secret stored.');
+    }
+  }
+
+  Future<void> exportDiagnostics() async {
+    state = state.copyWith(exportingDiagnostics: true, clearLastError: true);
+
+    try {
+      final savePath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Export diagnostics ZIP',
+        fileName: 'codexfy_diagnostics.zip',
+        type: FileType.custom,
+        allowedExtensions: const ['zip'],
+      );
+
+      if (savePath == null || savePath.trim().isEmpty) {
+        state = state.copyWith(exportingDiagnostics: false);
+        return;
+      }
+
+      final target = savePath.toLowerCase().endsWith('.zip')
+          ? savePath
+          : '$savePath.zip';
+      final writtenPath = await _logging.exportDiagnosticsZip(target);
+      state = state.copyWith(
+        exportingDiagnostics: false,
+        statusMessage: 'Diagnostics exported to $writtenPath',
+      );
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Diagnostics export failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(
+        exportingDiagnostics: false,
+        lastError: error.toString(),
+      );
+    }
+  }
+
+  Future<void> restartCodexForWorkspace(String workspaceId) async {
+    await _supervisor.restartForWorkspace(workspaceId);
+    state = state.copyWith(statusMessage: 'Codex process restarted for workspace.');
+  }
+
+  Future<void> clearStatusMessage() async {
+    state = state.copyWith(clearStatusMessage: true, clearLastError: true);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_disposeResources());
+    super.dispose();
+  }
+
+  Future<void> _disposeResources() async {
+    await _eventSubscription?.cancel();
+    await _statusSubscription?.cancel();
+    await _protocolSubscription?.cancel();
+    await _supervisor.dispose();
+    await _persistence.close();
+    await _logging.dispose();
+  }
+
+  Future<void> _startSessionFor(Workspace workspace) async {
+    await _supervisor.startForWorkspace(
+      workspaceId: workspace.id,
+      workspacePath: workspace.path,
+      codexExecutablePath: state.settings.codexExecutablePath,
+    );
+  }
+
+  void _handleServerEvent(CodexServerEvent serverEvent) {
+    final payload = serverEvent.payload;
+    final workspaceId = serverEvent.workspaceId;
+
+    if (payload == null) {
+      final threadId = state.selectedThreadId ?? 'system';
+      _appendTimelineEvent(
+        TimelineEvent(
+          id: _uuid.v4(),
+          workspaceId: workspaceId,
+          threadId: threadId,
+          type: TimelineEventType.system,
+          timestamp: serverEvent.timestamp,
+          message: serverEvent.rawLine,
+          rawJson: serverEvent.rawLine,
+        ),
+      );
+      return;
+    }
+
+    final method = payload['method']?.toString() ?? payload['event']?.toString();
+    final params = Map<String, dynamic>.from(payload['params'] as Map? ?? {});
+    final threadId = params['thread_id']?.toString() ??
+        params['threadId']?.toString() ??
+        payload['thread_id']?.toString() ??
+        payload['threadId']?.toString() ??
+        state.selectedThreadId ??
+        'system';
+
+    if (method == 'thread/list.updated' || method == 'thread.updated') {
+      final threadsRaw = (params['threads'] as List? ?? const []);
+      final threads = threadsRaw
+          .whereType<Map>()
+          .map((value) =>
+              ThreadSummary.fromJson(Map<String, dynamic>.from(value)))
+          .toList();
+      if (threads.isNotEmpty) {
+        final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
+          ..[workspaceId] = threads;
+        state = state.copyWith(threadsByWorkspace: updated);
+        unawaited(_persistThreads());
+      }
+      return;
+    }
+
+    if (method?.contains('approval') == true) {
+      final target = params['target']?.toString() ?? params['path']?.toString() ?? '';
+      final request = ApprovalRequest(
+        id: params['id']?.toString() ?? _uuid.v4(),
+        workspaceId: workspaceId,
+        type: ApprovalType.command,
+        target: target,
+        reason: params['reason']?.toString() ?? 'Server requested approval.',
+        createdAt: DateTime.now(),
+        metadata: params,
+      );
+      _upsertApproval(request);
+      return;
+    }
+
+    if (method?.contains('diff') == true || params.containsKey('file')) {
+      _addChangeFromPayload(
+        workspaceId: workspaceId,
+        threadId: threadId,
+        payload: params.isEmpty ? payload : params,
+      );
+    }
+
+    TimelineEventType eventType = TimelineEventType.system;
+    String message = payload['message']?.toString() ?? payload['text']?.toString() ?? '';
+
+    if (method?.contains('tool') == true) {
+      eventType = TimelineEventType.toolCall;
+      message = message.isEmpty
+          ? (params['tool']?.toString() ?? 'Tool event')
+          : message;
+    } else if (method?.contains('error') == true || payload['error'] != null) {
+      eventType = TimelineEventType.error;
+      message = message.isEmpty ? jsonEncode(payload['error']) : message;
+    } else if (method?.contains('agent') == true) {
+      eventType = TimelineEventType.agentMessage;
+    } else if (method?.contains('user') == true) {
+      eventType = TimelineEventType.userMessage;
+    }
+
+    if (message.isEmpty) {
+      message = jsonEncode(payload);
+    }
+
+    final event = TimelineEvent(
+      id: _uuid.v4(),
+      workspaceId: workspaceId,
+      threadId: threadId,
+      type: eventType,
+      timestamp: serverEvent.timestamp,
+      message: message,
+      rawJson: serverEvent.rawLine,
+      metadata: {
+        'method': method,
+        'params': params,
+      },
+    );
+    _appendTimelineEvent(event);
+  }
+
+  void _addChangeFromPayload({
+    required String workspaceId,
+    required String threadId,
+    required Map<String, dynamic> payload,
+  }) {
+    final filePath = payload['file']?.toString() ??
+        payload['path']?.toString() ??
+        payload['file_path']?.toString();
+    if (filePath == null || filePath.trim().isEmpty) {
+      return;
+    }
+
+    final before = payload['before']?.toString() ?? payload['original']?.toString() ?? '';
+    final after = payload['after']?.toString() ?? payload['proposed']?.toString() ?? '';
+
+    final change = ProposedChange(
+      id: payload['id']?.toString() ?? _uuid.v4(),
+      workspaceId: workspaceId,
+      threadId: threadId,
+      filePath: filePath,
+      originalContent: before,
+      proposedContent: after,
+      createdAt: DateTime.now(),
+      baseContentHash: _contentHash(before),
+    );
+
+    final existingIndex =
+        state.proposedChanges.indexWhere((item) => item.id == change.id);
+    final changes = [...state.proposedChanges];
+    if (existingIndex >= 0) {
+      changes[existingIndex] = change;
+    } else {
+      changes.add(change);
+    }
+
+    state = state.copyWith(proposedChanges: changes);
+    unawaited(_persistChanges());
+
+    _appendTimelineEvent(
+      TimelineEvent(
+        id: _uuid.v4(),
+        workspaceId: workspaceId,
+        threadId: threadId,
+        type: TimelineEventType.diff,
+        timestamp: DateTime.now(),
+        message: 'Proposed change for ${change.filePath}',
+        metadata: {'changeId': change.id},
+      ),
+    );
+  }
+
+  Future<void> _markChangeConflict(String changeId, String reason) async {
+    final updated = state.proposedChanges.map((item) {
+      if (item.id != changeId) {
+        return item;
+      }
+      return item.copyWith(
+        status: ChangeStatus.conflict,
+        conflictReason: reason,
+        clearAppliedAt: true,
+      );
+    }).toList();
+    state = state.copyWith(proposedChanges: updated, lastError: reason);
+    await _persistChanges();
+  }
+
+  Future<void> _appendTimelineEvent(TimelineEvent event) async {
+    final key = _timelineKey(event.workspaceId, event.threadId);
+    final existing = state.timelineByThread[key] ?? const [];
+    final updatedList = [...existing, event];
+
+    final timelineByThread = Map<String, List<TimelineEvent>>.from(
+      state.timelineByThread,
+    )..[key] = updatedList;
+
+    _touchWorkspace(event.workspaceId);
+
+    state = state.copyWith(timelineByThread: timelineByThread);
+    await _persistTimeline();
+  }
+
+  void _touchWorkspace(String workspaceId) {
+    final updatedWorkspaces = state.workspaces.map((workspace) {
+      if (workspace.id != workspaceId) {
+        return workspace;
+      }
+      return workspace.copyWith(lastActivityAt: DateTime.now());
+    }).toList();
+    state = state.copyWith(workspaces: updatedWorkspaces);
+    unawaited(_persistWorkspaces());
+  }
+
+  Iterable<ThreadSummary> _parseThreadList(Map<String, dynamic> response) sync* {
+    final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
+    final list = (result['threads'] as List? ?? response['threads'] as List? ?? const []);
+    for (final item in list) {
+      if (item is! Map) {
+        continue;
+      }
+      final map = Map<String, dynamic>.from(item);
+      final id = map['id']?.toString() ?? map['thread_id']?.toString();
+      if (id == null || id.isEmpty) {
+        continue;
+      }
+      final updatedAt = DateTime.tryParse(map['updated_at']?.toString() ?? '') ??
+          DateTime.now();
+      final statusRaw = map['status']?.toString() ?? 'idle';
+      final status = ThreadStatus.values.firstWhere(
+        (value) => value.name == statusRaw,
+        orElse: () => ThreadStatus.idle,
+      );
+      yield ThreadSummary(
+        id: id,
+        title: map['title']?.toString() ?? 'Thread $id',
+        status: status,
+        updatedAt: updatedAt,
+        preview: map['preview']?.toString() ?? map['summary']?.toString(),
+      );
+    }
+  }
+
+  List<TimelineEvent> _parseTimelineFromResumeResponse({
+    required String workspaceId,
+    required String threadId,
+    required Map<String, dynamic> response,
+  }) {
+    final result = Map<String, dynamic>.from(response['result'] as Map? ?? {});
+    final rawEvents = (result['events'] as List? ?? const []).whereType<Map>().toList();
+
+    return rawEvents.map((raw) {
+      final map = Map<String, dynamic>.from(raw);
+      final kind = map['type']?.toString() ?? map['role']?.toString() ?? 'system';
+      final eventType = switch (kind) {
+        'user' || 'userMessage' => TimelineEventType.userMessage,
+        'assistant' || 'agent' || 'agentMessage' => TimelineEventType.agentMessage,
+        'tool' || 'toolCall' => TimelineEventType.toolCall,
+        'diff' => TimelineEventType.diff,
+        'approval' => TimelineEventType.approval,
+        'error' => TimelineEventType.error,
+        _ => TimelineEventType.system,
+      };
+
+      final message = map['message']?.toString() ??
+          map['text']?.toString() ??
+          map['content']?.toString() ??
+          jsonEncode(map);
+
+      final timestamp = DateTime.tryParse(map['timestamp']?.toString() ?? '') ??
+          DateTime.now();
+
+      return TimelineEvent(
+        id: map['id']?.toString() ?? _uuid.v4(),
+        workspaceId: workspaceId,
+        threadId: threadId,
+        type: eventType,
+        timestamp: timestamp,
+        message: message,
+        rawJson: jsonEncode(map),
+      );
+    }).toList();
+  }
+
+  void _upsertThread(String workspaceId, ThreadSummary thread) {
+    final list = [...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[])];
+    final index = list.indexWhere((item) => item.id == thread.id);
+    if (index >= 0) {
+      list[index] = thread;
+    } else {
+      list.insert(0, thread);
+    }
+
+    final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
+      ..[workspaceId] = list;
+    state = state.copyWith(threadsByWorkspace: updated);
+    unawaited(_persistThreads());
+  }
+
+  void _removeThread(String workspaceId, String threadId) {
+    final list = [...(state.threadsByWorkspace[workspaceId] ?? const <ThreadSummary>[])];
+    list.removeWhere((item) => item.id == threadId);
+    final updated = Map<String, List<ThreadSummary>>.from(state.threadsByWorkspace)
+      ..[workspaceId] = list;
+    state = state.copyWith(threadsByWorkspace: updated);
+    unawaited(_persistThreads());
+  }
+
+  Future<String> _backupFile({
+    required String workspaceId,
+    required String workspacePath,
+    required String filePath,
+    required String content,
+  }) async {
+    final supportDirectory = _logging.appLogFile.parent;
+    final backupRoot = Directory(
+      p.join(supportDirectory.path, 'backups', workspaceId),
+    );
+    await backupRoot.create(recursive: true);
+
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final sanitizedPath = filePath.replaceAll(RegExp(r'[\\/:]'), '__');
+    final backupFile = File(p.join(backupRoot.path, '${timestamp}_$sanitizedPath.bak'));
+    await backupFile.writeAsString(content, flush: true);
+
+    _latestBackupByFile[_backupKey(workspaceId, filePath)] = backupFile.path;
+    return backupFile.path;
+  }
+
+  File _resolveWorkspaceFile(String workspacePath, String filePath) {
+    if (p.isAbsolute(filePath)) {
+      return File(p.normalize(filePath));
+    }
+    return File(p.normalize(p.join(workspacePath, filePath)));
+  }
+
+  Future<ApprovalDecision> _requestApproval({
+    required String workspaceId,
+    required ApprovalType type,
+    required String target,
+    required String reason,
+    bool bypassApproval = false,
+  }) async {
+    if (bypassApproval) {
+      return ApprovalDecision.allowAlways;
+    }
+
+    final request = ApprovalRequest(
+      id: _uuid.v4(),
+      workspaceId: workspaceId,
+      type: type,
+      target: target,
+      reason: reason,
+      createdAt: DateTime.now(),
+    );
+
+    _upsertApproval(request);
+
+    final completer = Completer<ApprovalDecision>();
+    _approvalCompleters[request.id] = completer;
+    return completer.future.timeout(
+      const Duration(minutes: 10),
+      onTimeout: () {
+        _approvalCompleters.remove(request.id);
+        return ApprovalDecision.denied;
+      },
+    );
+  }
+
+  void _upsertApproval(ApprovalRequest request) {
+    final list = [...state.approvals];
+    final index = list.indexWhere((item) => item.id == request.id);
+    if (index >= 0) {
+      list[index] = request;
+    } else {
+      list.insert(0, request);
+    }
+    state = state.copyWith(approvals: list);
+    unawaited(_persistApprovals());
+  }
+
+  WorkspacePolicy _policyAfterAllowAlways(
+    WorkspacePolicy current,
+    ApprovalRequest request,
+  ) {
+    if (request.type == ApprovalType.fileWrite) {
+      final set = {...current.allowedPaths, request.target};
+      return current.copyWith(
+        allowedPaths: set.toList()..sort(),
+        updatedAt: DateTime.now(),
+      );
+    }
+
+    if (request.type == ApprovalType.command) {
+      final set = {...current.allowedCommands, request.target};
+      return current.copyWith(
+        allowedCommands: set.toList()..sort(),
+        updatedAt: DateTime.now(),
+      );
+    }
+
+    return current.copyWith(updatedAt: DateTime.now());
+  }
+
+  Future<void> _addAudit(String workspaceId, String action, String details) async {
+    final entry = AuditEntry(
+      id: _uuid.v4(),
+      workspaceId: workspaceId,
+      timestamp: DateTime.now(),
+      action: action,
+      details: details,
+    );
+
+    final entries = [entry, ...state.auditEntries];
+    state = state.copyWith(auditEntries: entries);
+    await _logging.logAudit(entry);
+    await _persistAuditEntries();
+  }
+
+  Future<void> _ensurePolicy(String workspaceId) async {
+    if (state.policiesByWorkspace.containsKey(workspaceId)) {
+      return;
+    }
+    final policies = Map<String, WorkspacePolicy>.from(state.policiesByWorkspace)
+      ..[workspaceId] = WorkspacePolicy.defaultFor(workspaceId);
+    state = state.copyWith(policiesByWorkspace: policies);
+    await _persistPolicies();
+  }
+
+  List<String> _csvToList(String value) {
+    return value
+        .split(',')
+        .map((entry) => entry.trim())
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+  }
+
+  String _contentHash(String content) {
+    var hash = 0;
+    for (final unit in content.codeUnits) {
+      hash = ((hash << 5) - hash + unit) & 0x7fffffff;
+    }
+    return hash.toRadixString(16);
+  }
+
+  String _backupKey(String workspaceId, String filePath) {
+    return '$workspaceId::$filePath';
+  }
+
+  Future<void> _persistAll() async {
+    await Future.wait([
+      _persistWorkspaces(),
+      _persistPolicies(),
+      _persistThreads(),
+      _persistTimeline(),
+      _persistChanges(),
+      _persistApprovals(),
+      _persistAuditEntries(),
+      _persistGitSnapshots(),
+      _persistSettings(),
+    ]);
+  }
+
+  Future<void> _persistWorkspaces() {
+    return _persistence.saveWorkspaces(state.workspaces);
+  }
+
+  Future<void> _persistPolicies() {
+    return _persistence.savePolicies(state.policiesByWorkspace.values.toList());
+  }
+
+  Future<void> _persistThreads() {
+    return _persistence.saveThreads(state.threadsByWorkspace);
+  }
+
+  Future<void> _persistTimeline() {
+    return _persistence.saveTimeline(state.timelineByThread);
+  }
+
+  Future<void> _persistChanges() {
+    return _persistence.saveProposedChanges(state.proposedChanges);
+  }
+
+  Future<void> _persistApprovals() {
+    return _persistence.saveApprovals(state.approvals);
+  }
+
+  Future<void> _persistAuditEntries() {
+    return _persistence.saveAuditEntries(state.auditEntries);
+  }
+
+  Future<void> _persistGitSnapshots() {
+    return _persistence.saveGitSnapshots(state.gitSnapshotsByWorkspace.values.toList());
+  }
+
+  Future<void> _persistSettings() {
+    return _persistence.saveSettings(state.settings);
+  }
+}
+
+extension<T> on Iterable<T> {
+  T? get firstOrNull {
+    for (final value in this) {
+      return value;
+    }
+    return null;
+  }
+}
+
+String _timelineKey(String workspaceId, String threadId) => '$workspaceId::$threadId';
