@@ -23,7 +23,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final TextEditingController _codexPathController = TextEditingController();
   final TextEditingController _secretController = TextEditingController();
   final TextEditingController _policyPathsController = TextEditingController();
-  final TextEditingController _policyCommandsController = TextEditingController();
+  final TextEditingController _policyCommandsController =
+      TextEditingController();
 
   bool _policyReadOnly = false;
   String? _loadedPolicyWorkspaceId;
@@ -45,7 +46,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final controller = ref.read(appControllerProvider.notifier);
 
     _syncController(_searchController, appState.settings.timelineSearch);
-    _syncController(_codexPathController, appState.settings.codexExecutablePath ?? '');
+    _syncController(
+      _codexPathController,
+      appState.settings.codexExecutablePath ?? '',
+    );
     _syncPolicyEditor(appState);
 
     final selectedWorkspace = appState.selectedWorkspace;
@@ -76,8 +80,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.folder_zip_outlined),
-            onPressed:
-                appState.exportingDiagnostics ? null : controller.exportDiagnostics,
+            onPressed: appState.exportingDiagnostics
+                ? null
+                : controller.exportDiagnostics,
           ),
           const SizedBox(width: 8),
         ],
@@ -100,21 +105,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onAddWorkspace: controller.pickAndAddWorkspace,
                     onRemoveWorkspace: selectedWorkspace == null
                         ? null
-                        : () => controller.removeWorkspace(selectedWorkspace.id),
+                        : () =>
+                              controller.removeWorkspace(selectedWorkspace.id),
                     onSelectWorkspace: controller.selectWorkspace,
                     onCreateThread: () => controller.createThread(),
                     onSelectThread: controller.resumeThread,
                     onRestartCodex: selectedWorkspace == null
                         ? null
                         : () => controller.restartCodexForWorkspace(
-                              selectedWorkspace.id,
-                            ),
+                            selectedWorkspace.id,
+                          ),
                     codexPathController: _codexPathController,
                     onSaveCodexPath: () => controller.updateCodexExecutablePath(
                       _codexPathController.text,
                     ),
                     secretController: _secretController,
-                    onSaveSecret: () => controller.saveSecret(_secretController.text),
+                    onSaveSecret: () =>
+                        controller.saveSecret(_secretController.text),
                   ),
                 ),
                 const VerticalDivider(width: 1),
@@ -127,9 +134,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     searchController: _searchController,
                     onChangeFilter: controller.setTimelineFilter,
                     onSearchChanged: controller.setTimelineSearch,
-                    onSend: () => controller.sendMessage(_messageController.text),
-                    onNewThreadFromPrompt: () =>
-                        controller.createThread(initialPrompt: _messageController.text),
+                    onSend: () =>
+                        controller.sendMessage(_messageController.text),
+                    onNewThreadFromPrompt: () => controller.createThread(
+                      initialPrompt: _messageController.text,
+                    ),
                   ),
                 ),
                 const VerticalDivider(width: 1),
@@ -148,17 +157,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onSavePolicy: selectedWorkspace == null
                         ? null
                         : () => controller.updatePolicy(
-                              workspaceId: selectedWorkspace.id,
-                              readOnlyMode: _policyReadOnly,
-                              allowedPathsCsv: _policyPathsController.text,
-                              allowedCommandsCsv: _policyCommandsController.text,
-                            ),
+                            workspaceId: selectedWorkspace.id,
+                            readOnlyMode: _policyReadOnly,
+                            allowedPathsCsv: _policyPathsController.text,
+                            allowedCommandsCsv: _policyCommandsController.text,
+                          ),
                     onApplyChange: controller.applyChange,
                     onRejectChange: controller.rejectChange,
                     onRollbackFile: selectedWorkspace == null
                         ? null
-                        : (filePath) =>
-                            controller.rollbackFile(selectedWorkspace.id, filePath),
+                        : (filePath) => controller.rollbackFile(
+                            selectedWorkspace.id,
+                            filePath,
+                          ),
                     onResolveApproval: controller.resolveApproval,
                     onToggleRawProtocol: controller.toggleRawProtocol,
                     onLoadGitDiff: controller.loadGitDiff,
@@ -175,22 +186,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   List<TimelineEvent> _filteredTimeline(AppState state) {
     final filter = state.settings.selectedFilter;
+    const allowedTypes = {
+      TimelineEventType.userMessage,
+      TimelineEventType.agentMessage,
+    };
+    final effectiveFilter = allowedTypes.contains(filter) ? filter : null;
     final search = state.settings.timelineSearch.trim().toLowerCase();
 
     return state.selectedTimeline.where((event) {
-      if (filter != null && event.type != filter) {
+      if (!allowedTypes.contains(event.type)) {
+        return false;
+      }
+      if (effectiveFilter != null && event.type != effectiveFilter) {
         return false;
       }
       if (search.isNotEmpty) {
         final inMessage = event.message.toLowerCase().contains(search);
-        final inMetadata = jsonEncode(event.metadata).toLowerCase().contains(search);
+        final inMetadata = jsonEncode(
+          event.metadata,
+        ).toLowerCase().contains(search);
         if (!inMessage && !inMetadata) {
           return false;
         }
       }
       return true;
-    }).toList()
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    }).toList()..sort((a, b) => a.timestamp.compareTo(b.timestamp));
   }
 
   void _syncController(TextEditingController controller, String value) {
@@ -208,12 +228,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
-    final policy = appState.policiesByWorkspace[workspaceId] ??
+    final policy =
+        appState.policiesByWorkspace[workspaceId] ??
         WorkspacePolicy.defaultFor(workspaceId);
     _loadedPolicyWorkspaceId = workspaceId;
     _policyReadOnly = policy.readOnlyMode;
     _syncController(_policyPathsController, policy.allowedPaths.join(', '));
-    _syncController(_policyCommandsController, policy.allowedCommands.join(', '));
+    _syncController(
+      _policyCommandsController,
+      policy.allowedCommands.join(', '),
+    );
   }
 }
 
@@ -300,7 +324,9 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                   child: FilledButton.tonal(
                     onPressed: onSaveSecret,
                     child: Text(
-                      appState.hasStoredSecret ? 'Update Stored Token' : 'Store Token',
+                      appState.hasStoredSecret
+                          ? 'Update Stored Token'
+                          : 'Store Token',
                     ),
                   ),
                 ),
@@ -347,11 +373,16 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                 final subtitle = [
                   workspace.gitBranch ?? 'No branch',
                   workspace.gitDirty ? 'dirty' : 'clean',
-                  status?.running == true ? 'server: running' : 'server: stopped',
+                  status?.running == true
+                      ? 'server: running'
+                      : 'server: stopped',
                 ].join(' | ');
 
                 return Card(
-                  margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   color: selected
                       ? Theme.of(context).colorScheme.primaryContainer
                       : null,
@@ -369,7 +400,8 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: status?.restartAttempts != null &&
+                    trailing:
+                        status?.restartAttempts != null &&
                             (status?.restartAttempts ?? 0) > 0
                         ? CircleAvatar(
                             radius: 10,
@@ -393,7 +425,9 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                   ),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: appState.selectedWorkspaceId == null ? null : onCreateThread,
+                  onPressed: appState.selectedWorkspaceId == null
+                      ? null
+                      : onCreateThread,
                   icon: const Icon(Icons.add_comment_outlined),
                   label: const Text('New'),
                 ),
@@ -444,10 +478,7 @@ class _DoctorCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Doctor',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text('Doctor', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             for (final item in items)
               Padding(
@@ -536,7 +567,10 @@ class _TimelinePanel extends StatelessWidget {
                       value: null,
                       child: Text('All events'),
                     ),
-                    ...TimelineEventType.values.map(
+                    ...const [
+                      TimelineEventType.userMessage,
+                      TimelineEventType.agentMessage,
+                    ].map(
                       (type) => DropdownMenuItem<TimelineEventType?>(
                         value: type,
                         child: Text(type.name),
@@ -581,9 +615,11 @@ class _TimelinePanel extends StatelessWidget {
                       child: Text('No events yet. Start by sending a message.'),
                     )
                   : ListView.builder(
+                      reverse: true,
                       itemCount: timelineEvents.length,
                       itemBuilder: (context, index) {
-                        final event = timelineEvents[index];
+                        final event =
+                            timelineEvents[timelineEvents.length - 1 - index];
                         return _TimelineEventTile(event: event);
                       },
                     ),
@@ -608,7 +644,8 @@ class _TimelinePanel extends StatelessWidget {
               Column(
                 children: [
                   FilledButton.icon(
-                    onPressed: appState.sendingMessage || selectedThreadId == null
+                    onPressed:
+                        appState.sendingMessage || selectedThreadId == null
                         ? null
                         : onSend,
                     icon: const Icon(Icons.send_outlined),
@@ -616,7 +653,9 @@ class _TimelinePanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
-                    onPressed: appState.sendingMessage ? null : onNewThreadFromPrompt,
+                    onPressed: appState.sendingMessage
+                        ? null
+                        : onNewThreadFromPrompt,
                     icon: const Icon(Icons.add_circle_outline),
                     label: const Text('New Thread'),
                   ),
@@ -942,8 +981,10 @@ class _ApprovalsTab extends StatelessWidget {
                       child: const Text('Allow Always'),
                     ),
                     OutlinedButton(
-                      onPressed: () =>
-                          onResolveApproval(approval.id, ApprovalDecision.denied),
+                      onPressed: () => onResolveApproval(
+                        approval.id,
+                        ApprovalDecision.denied,
+                      ),
                       child: const Text('Reject'),
                     ),
                   ],
@@ -1041,7 +1082,9 @@ class _GitTab extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: SingleChildScrollView(
-                child: SelectableText(diffPreview ?? 'Select a file to inspect git diff.'),
+                child: SelectableText(
+                  diffPreview ?? 'Select a file to inspect git diff.',
+                ),
               ),
             ),
           ),
@@ -1143,12 +1186,17 @@ class _LogsTab extends StatelessWidget {
                       ),
                       child: SelectableText(
                         line,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
                       ),
                     );
                   },
                 )
-              : const Center(child: Text('Enable raw protocol view to inspect JSONL')),
+              : const Center(
+                  child: Text('Enable raw protocol view to inspect JSONL'),
+                ),
         ),
       ],
     );
@@ -1216,7 +1264,10 @@ class _CodePane extends StatelessWidget {
                 code,
                 language: language,
                 padding: const EdgeInsets.all(10),
-                textStyle: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                textStyle: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                ),
               ),
             ),
           ),
