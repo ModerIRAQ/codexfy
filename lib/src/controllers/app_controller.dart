@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../config/protocol_manifest.dart';
 import '../models/models.dart';
 import '../services/codex_process_service.dart';
 import '../services/doctor_service.dart';
@@ -41,10 +42,12 @@ class AppState {
     required this.workspaces,
     required this.selectedWorkspaceId,
     required this.threadsByWorkspace,
+    required this.archivedThreadsByWorkspace,
     required this.selectedThreadId,
     required this.timelineByThread,
     required this.proposedChanges,
     required this.approvals,
+    required this.userInputRequests,
     required this.policiesByWorkspace,
     required this.gitSnapshotsByWorkspace,
     required this.settings,
@@ -55,6 +58,7 @@ class AppState {
     required this.statusMessage,
     required this.selectedGitDiffFile,
     required this.gitDiffPreview,
+    required this.activeTurnIdByThread,
     required this.hasStoredSecret,
   });
 
@@ -67,10 +71,12 @@ class AppState {
   final List<Workspace> workspaces;
   final String? selectedWorkspaceId;
   final Map<String, List<ThreadSummary>> threadsByWorkspace;
+  final Map<String, List<ThreadSummary>> archivedThreadsByWorkspace;
   final String? selectedThreadId;
   final Map<String, List<TimelineEvent>> timelineByThread;
   final List<ProposedChange> proposedChanges;
   final List<ApprovalRequest> approvals;
+  final List<UserInputRequest> userInputRequests;
   final Map<String, WorkspacePolicy> policiesByWorkspace;
   final Map<String, GitSnapshot> gitSnapshotsByWorkspace;
   final AppSettings settings;
@@ -81,6 +87,7 @@ class AppState {
   final String? statusMessage;
   final String? selectedGitDiffFile;
   final String? gitDiffPreview;
+  final Map<String, String> activeTurnIdByThread;
   final bool hasStoredSecret;
 
   Workspace? get selectedWorkspace {
@@ -102,6 +109,14 @@ class AppState {
       return const [];
     }
     return threadsByWorkspace[workspaceId] ?? const [];
+  }
+
+  List<ThreadSummary> get selectedWorkspaceArchivedThreads {
+    final workspaceId = selectedWorkspaceId;
+    if (workspaceId == null) {
+      return const [];
+    }
+    return archivedThreadsByWorkspace[workspaceId] ?? const [];
   }
 
   List<TimelineEvent> timelineForThread(String workspaceId, String threadId) {
@@ -140,6 +155,17 @@ class AppState {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
+  List<UserInputRequest> get pendingUserInputRequests {
+    final workspaceId = selectedWorkspaceId;
+    return userInputRequests
+        .where(
+          (request) =>
+              workspaceId == null || request.workspaceId == workspaceId,
+        )
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
   AppState copyWith({
     bool? initializing,
     bool? loading,
@@ -151,11 +177,13 @@ class AppState {
     String? selectedWorkspaceId,
     bool clearSelectedWorkspaceId = false,
     Map<String, List<ThreadSummary>>? threadsByWorkspace,
+    Map<String, List<ThreadSummary>>? archivedThreadsByWorkspace,
     String? selectedThreadId,
     bool clearSelectedThreadId = false,
     Map<String, List<TimelineEvent>>? timelineByThread,
     List<ProposedChange>? proposedChanges,
     List<ApprovalRequest>? approvals,
+    List<UserInputRequest>? userInputRequests,
     Map<String, WorkspacePolicy>? policiesByWorkspace,
     Map<String, GitSnapshot>? gitSnapshotsByWorkspace,
     AppSettings? settings,
@@ -170,6 +198,7 @@ class AppState {
     bool clearSelectedGitDiffFile = false,
     String? gitDiffPreview,
     bool clearGitDiffPreview = false,
+    Map<String, String>? activeTurnIdByThread,
     bool? hasStoredSecret,
   }) {
     return AppState(
@@ -184,12 +213,15 @@ class AppState {
           ? null
           : (selectedWorkspaceId ?? this.selectedWorkspaceId),
       threadsByWorkspace: threadsByWorkspace ?? this.threadsByWorkspace,
+      archivedThreadsByWorkspace:
+          archivedThreadsByWorkspace ?? this.archivedThreadsByWorkspace,
       selectedThreadId: clearSelectedThreadId
           ? null
           : (selectedThreadId ?? this.selectedThreadId),
       timelineByThread: timelineByThread ?? this.timelineByThread,
       proposedChanges: proposedChanges ?? this.proposedChanges,
       approvals: approvals ?? this.approvals,
+      userInputRequests: userInputRequests ?? this.userInputRequests,
       policiesByWorkspace: policiesByWorkspace ?? this.policiesByWorkspace,
       gitSnapshotsByWorkspace:
           gitSnapshotsByWorkspace ?? this.gitSnapshotsByWorkspace,
@@ -208,6 +240,7 @@ class AppState {
       gitDiffPreview: clearGitDiffPreview
           ? null
           : (gitDiffPreview ?? this.gitDiffPreview),
+      activeTurnIdByThread: activeTurnIdByThread ?? this.activeTurnIdByThread,
       hasStoredSecret: hasStoredSecret ?? this.hasStoredSecret,
     );
   }
@@ -223,10 +256,12 @@ class AppState {
       workspaces: const [],
       selectedWorkspaceId: null,
       threadsByWorkspace: const {},
+      archivedThreadsByWorkspace: const {},
       selectedThreadId: null,
       timelineByThread: const {},
       proposedChanges: const [],
       approvals: const [],
+      userInputRequests: const [],
       policiesByWorkspace: const {},
       gitSnapshotsByWorkspace: const {},
       settings: const AppSettings(),
@@ -237,6 +272,7 @@ class AppState {
       statusMessage: null,
       selectedGitDiffFile: null,
       gitDiffPreview: null,
+      activeTurnIdByThread: const {},
       hasStoredSecret: false,
     );
   }
@@ -269,6 +305,7 @@ class AppController extends StateNotifier<AppState> {
   late final CodexProcessSupervisor _supervisor;
   final Map<String, Completer<ApprovalDecision>> _approvalCompleters = {};
   final Map<String, String> _latestBackupByFile = {};
+  final Map<String, List<String>> _fileChangePathsByItem = {};
 
   StreamSubscription<CodexServerEvent>? _eventSubscription;
   StreamSubscription<CodexSessionStatus>? _statusSubscription;
@@ -434,6 +471,10 @@ class AppController extends StateNotifier<AppState> {
       state.threadsByWorkspace,
     )..remove(workspaceId);
 
+    final archivedThreadsByWorkspace = Map<String, List<ThreadSummary>>.from(
+      state.archivedThreadsByWorkspace,
+    )..remove(workspaceId);
+
     final timelineByThread = Map<String, List<TimelineEvent>>.from(
       state.timelineByThread,
     )..removeWhere((key, _) => key.startsWith('$workspaceId::'));
@@ -450,6 +491,10 @@ class AppController extends StateNotifier<AppState> {
         .where((approval) => approval.workspaceId != workspaceId)
         .toList();
 
+    final userInputRequests = state.userInputRequests
+        .where((request) => request.workspaceId != workspaceId)
+        .toList();
+
     final changes = state.proposedChanges
         .where((change) => change.workspaceId != workspaceId)
         .toList();
@@ -457,6 +502,13 @@ class AppController extends StateNotifier<AppState> {
     final audits = state.auditEntries
         .where((entry) => entry.workspaceId != workspaceId)
         .toList();
+
+    final activeTurnIdByThread = Map<String, String>.from(
+      state.activeTurnIdByThread,
+    )..removeWhere((key, _) => key.startsWith('$workspaceId::'));
+    _fileChangePathsByItem.removeWhere(
+      (key, _) => key.startsWith('$workspaceId::'),
+    );
 
     final selectedWorkspaceId = state.selectedWorkspaceId == workspaceId
         ? (remaining.isNotEmpty ? remaining.first.id : null)
@@ -469,12 +521,15 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       workspaces: remaining,
       threadsByWorkspace: threadsByWorkspace,
+      archivedThreadsByWorkspace: archivedThreadsByWorkspace,
       timelineByThread: timelineByThread,
       policiesByWorkspace: policies,
       gitSnapshotsByWorkspace: gitSnapshots,
       approvals: approvals,
+      userInputRequests: userInputRequests,
       proposedChanges: changes,
       auditEntries: audits,
+      activeTurnIdByThread: activeTurnIdByThread,
       selectedWorkspaceId: selectedWorkspaceId,
       selectedThreadId: nextThreads.isNotEmpty ? nextThreads.first.id : null,
       statusMessage: 'Removed workspace: ${workspace.path}',
@@ -523,6 +578,9 @@ class AppController extends StateNotifier<AppState> {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
         method: 'thread/list',
+        params: {
+          'sourceKinds': ['cli', 'vscode', 'subAgentThreadSpawn'],
+        },
       );
       final threads = _parseThreadList(
         response,
@@ -550,9 +608,181 @@ class AppController extends StateNotifier<AppState> {
       if (selectedThread != null) {
         await resumeThread(selectedThread);
       }
+
+      await loadArchivedThreads(workspaceId);
     } catch (error, stackTrace) {
       await _logging.logError(
         'thread/list failed for workspace $workspaceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> loadArchivedThreads(String workspaceId) async {
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/list',
+        params: {
+          'archived': true,
+          'sourceKinds': ['cli', 'vscode', 'subAgentThreadSpawn'],
+        },
+      );
+      final threads = _parseThreadList(
+        response,
+        workspacePath: workspace.path,
+      ).toList();
+      final updated = Map<String, List<ThreadSummary>>.from(
+        state.archivedThreadsByWorkspace,
+      )..[workspaceId] = threads;
+      state = state.copyWith(archivedThreadsByWorkspace: updated);
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'archived thread/list failed for workspace $workspaceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> forkThread(String threadId) async {
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/fork',
+        params: {'threadId': threadId},
+      );
+      final result = Map<String, dynamic>.from(
+        response['result'] as Map? ?? const {},
+      );
+      final forkedThread = Map<String, dynamic>.from(
+        result['thread'] as Map? ?? result,
+      );
+      final newThreadId =
+          forkedThread['id']?.toString() ??
+          result['threadId']?.toString() ??
+          result['thread_id']?.toString();
+      if (newThreadId != null && newThreadId.isNotEmpty) {
+        await loadThreads(workspaceId);
+        state = state.copyWith(selectedThreadId: newThreadId);
+        await resumeThread(newThreadId);
+      } else {
+        await loadThreads(workspaceId);
+      }
+      state = state.copyWith(statusMessage: 'Thread forked.');
+      await _addAudit(workspaceId, 'thread_fork', 'Forked thread: $threadId');
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'thread/fork failed for $threadId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> archiveThread(String threadId) async {
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    try {
+      await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/archive',
+        params: {'threadId': threadId},
+      );
+      await _addAudit(
+        workspaceId,
+        'thread_archive',
+        'Archived thread: $threadId',
+      );
+      await loadThreads(workspaceId);
+      await loadArchivedThreads(workspaceId);
+      state = state.copyWith(statusMessage: 'Thread archived.');
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'thread/archive failed for $threadId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> unarchiveThread(String threadId) async {
+    final workspaceId = state.selectedWorkspaceId;
+    if (workspaceId == null) {
+      return;
+    }
+
+    try {
+      await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'thread/unarchive',
+        params: {'threadId': threadId},
+      );
+      await _addAudit(
+        workspaceId,
+        'thread_unarchive',
+        'Unarchived thread: $threadId',
+      );
+      await loadThreads(workspaceId);
+      await loadArchivedThreads(workspaceId);
+      state = state.copyWith(
+        selectedThreadId: threadId,
+        statusMessage: 'Thread unarchived.',
+      );
+      await resumeThread(threadId);
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'thread/unarchive failed for $threadId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
+  Future<void> interruptTurn() async {
+    final workspaceId = state.selectedWorkspaceId;
+    final threadId = state.selectedThreadId;
+    if (workspaceId == null || threadId == null) {
+      return;
+    }
+    final key = _timelineKey(workspaceId, threadId);
+    final turnId = state.activeTurnIdByThread[key] ?? 'pending';
+
+    try {
+      await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'turn/interrupt',
+        params: {'threadId': threadId, 'turnId': turnId},
+      );
+      await _addAudit(
+        workspaceId,
+        'turn_interrupt',
+        'Interrupted turn $turnId for thread $threadId',
+      );
+      state = state.copyWith(statusMessage: 'Turn interrupt requested.');
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'turn/interrupt failed for $threadId',
         error: error,
         stackTrace: stackTrace,
       );
@@ -1048,6 +1278,26 @@ class AppController extends StateNotifier<AppState> {
       return;
     }
 
+    final rpcRequestId = _rpcRequestIdFromMetadata(request.metadata);
+    if (rpcRequestId != null) {
+      final responsePayload = _serverApprovalResponsePayload(decision);
+      try {
+        await _supervisor.sendResponse(
+          workspaceId: request.workspaceId,
+          requestId: rpcRequestId,
+          result: responsePayload,
+        );
+      } catch (error, stackTrace) {
+        await _logging.logError(
+          'Failed to send approval response for ${request.id}',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        state = state.copyWith(lastError: error.toString());
+        return;
+      }
+    }
+
     final updatedApprovals = state.approvals.map((approval) {
       if (approval.id != approvalId) {
         return approval;
@@ -1079,6 +1329,60 @@ class AppController extends StateNotifier<AppState> {
     final completer = _approvalCompleters.remove(approvalId);
     if (completer != null && !completer.isCompleted) {
       completer.complete(decision);
+    }
+  }
+
+  Future<void> respondToUserInput(
+    String requestId, {
+    required Map<String, List<String>> answersByQuestion,
+  }) async {
+    final request = state.userInputRequests
+        .where((candidate) => candidate.id == requestId)
+        .firstOrNull;
+    if (request == null) {
+      return;
+    }
+
+    final rpcRequestId = request.requestIdIsNumeric
+        ? (int.tryParse(request.requestId) ?? request.requestId)
+        : request.requestId;
+    final normalizedAnswers = <String, dynamic>{};
+    for (final entry in answersByQuestion.entries) {
+      final answerList = entry.value
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList();
+      if (answerList.isEmpty) {
+        continue;
+      }
+      normalizedAnswers[entry.key] = {'answers': answerList};
+    }
+
+    try {
+      await _supervisor.sendResponse(
+        workspaceId: request.workspaceId,
+        requestId: rpcRequestId,
+        result: {'answers': normalizedAnswers},
+      );
+      final remaining = state.userInputRequests
+          .where((candidate) => candidate.id != request.id)
+          .toList();
+      state = state.copyWith(
+        userInputRequests: remaining,
+        statusMessage: 'Provided user input response.',
+      );
+      await _addAudit(
+        request.workspaceId,
+        'user_input_response',
+        'Responded to tool user input request ${request.requestId}.',
+      );
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Failed to respond to request_user_input ${request.requestId}',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
     }
   }
 
@@ -1264,6 +1568,16 @@ class AppController extends StateNotifier<AppState> {
     final method =
         payload['method']?.toString() ?? payload['event']?.toString();
     final params = Map<String, dynamic>.from(payload['params'] as Map? ?? {});
+    if (method != null &&
+        method.trim().isNotEmpty &&
+        !isKnownAppServerMethod(method)) {
+      unawaited(
+        _logging.logApp(
+          'Unknown app-server method received: $method',
+          level: 'WARN',
+        ),
+      );
+    }
     final threadId =
         params['thread_id']?.toString() ??
         params['threadId']?.toString() ??
@@ -1271,6 +1585,18 @@ class AppController extends StateNotifier<AppState> {
         payload['threadId']?.toString() ??
         state.selectedThreadId ??
         'system';
+
+    _trackActiveTurn(
+      workspaceId: workspaceId,
+      threadId: threadId,
+      method: method,
+      params: params,
+    );
+    _trackFileChangeItemPaths(
+      workspaceId: workspaceId,
+      method: method,
+      params: params,
+    );
 
     if (method == 'thread/list.updated' || method == 'thread.updated') {
       final threadsRaw = params['threads'];
@@ -1281,30 +1607,43 @@ class AppController extends StateNotifier<AppState> {
             ?.path;
         final threads = _parseThreadListEntries(
           threadsRaw,
-          workspacePath: workspacePath,
+            workspacePath: workspacePath,
         ).toList();
-        final updated = Map<String, List<ThreadSummary>>.from(
-          state.threadsByWorkspace,
-        )..[workspaceId] = threads;
-        state = state.copyWith(threadsByWorkspace: updated);
+        final archived = params['archived'] == true;
+        if (archived) {
+          final updated = Map<String, List<ThreadSummary>>.from(
+            state.archivedThreadsByWorkspace,
+          )..[workspaceId] = threads;
+          state = state.copyWith(archivedThreadsByWorkspace: updated);
+        } else {
+          final updated = Map<String, List<ThreadSummary>>.from(
+            state.threadsByWorkspace,
+          )..[workspaceId] = threads;
+          state = state.copyWith(threadsByWorkspace: updated);
+        }
         unawaited(_persistThreads());
       }
       return;
     }
 
-    if (method?.contains('approval') == true) {
-      final target =
-          params['target']?.toString() ?? params['path']?.toString() ?? '';
-      final request = ApprovalRequest(
-        id: params['id']?.toString() ?? _uuid.v4(),
+    if (method == 'item/tool/requestUserInput') {
+      _handleToolUserInputRequest(
         workspaceId: workspaceId,
-        type: ApprovalType.command,
-        target: target,
-        reason: params['reason']?.toString() ?? 'Server requested approval.',
-        createdAt: DateTime.now(),
-        metadata: params,
+        threadId: threadId,
+        payload: payload,
+        params: params,
       );
-      _upsertApproval(request);
+      return;
+    }
+
+    if (_isApprovalRequestMethod(method)) {
+      _handleServerApprovalRequest(
+        workspaceId: workspaceId,
+        threadId: threadId,
+        method: method ?? '',
+        payload: payload,
+        params: params,
+      );
       return;
     }
 
@@ -1344,6 +1683,290 @@ class AppController extends StateNotifier<AppState> {
       metadata: {'method': method, 'params': params},
     );
     _appendTimelineEvent(event);
+  }
+
+  void _trackActiveTurn({
+    required String workspaceId,
+    required String threadId,
+    required String? method,
+    required Map<String, dynamic> params,
+  }) {
+    if (threadId == 'system') {
+      return;
+    }
+    final key = _timelineKey(workspaceId, threadId);
+    if (method == 'turn/started') {
+      final turnMap = Map<String, dynamic>.from(
+        params['turn'] as Map? ?? const {},
+      );
+      final turnId =
+          params['turnId']?.toString() ??
+          params['turn_id']?.toString() ??
+          turnMap['id']?.toString();
+      if (turnId != null && turnId.isNotEmpty) {
+        final updated = Map<String, String>.from(state.activeTurnIdByThread)
+          ..[key] = turnId;
+        state = state.copyWith(activeTurnIdByThread: updated);
+      }
+      return;
+    }
+
+    if (method == 'turn/completed' || method == 'error') {
+      if (!state.activeTurnIdByThread.containsKey(key)) {
+        return;
+      }
+      final updated = Map<String, String>.from(state.activeTurnIdByThread)
+        ..remove(key);
+      state = state.copyWith(activeTurnIdByThread: updated);
+    }
+  }
+
+  void _trackFileChangeItemPaths({
+    required String workspaceId,
+    required String? method,
+    required Map<String, dynamic> params,
+  }) {
+    if (method != 'item/started' && method != 'item/completed') {
+      return;
+    }
+    final item = Map<String, dynamic>.from(params['item'] as Map? ?? const {});
+    final itemType = item['type']?.toString();
+    if (itemType != 'fileChange') {
+      return;
+    }
+    final itemId = item['id']?.toString();
+    if (itemId == null || itemId.isEmpty) {
+      return;
+    }
+
+    final paths = (item['changes'] as List? ?? const [])
+        .whereType<Map>()
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .map((entry) => entry['path']?.toString().trim() ?? '')
+        .where((path) => path.isNotEmpty)
+        .toSet()
+        .toList();
+    if (paths.isEmpty) {
+      return;
+    }
+
+    _fileChangePathsByItem[_fileChangeItemKey(workspaceId, itemId)] = paths;
+  }
+
+  void _handleToolUserInputRequest({
+    required String workspaceId,
+    required String threadId,
+    required Map<String, dynamic> payload,
+    required Map<String, dynamic> params,
+  }) {
+    final requestId = payload['id'];
+    if (requestId is! String && requestId is! num) {
+      return;
+    }
+
+    final questions = (params['questions'] as List? ?? const [])
+        .whereType<Map>()
+        .map((rawQuestion) {
+          final question = Map<String, dynamic>.from(rawQuestion);
+          final options = (question['options'] as List? ?? const [])
+              .whereType<Map>()
+              .map(
+                (rawOption) =>
+                    UserInputOption.fromJson(Map<String, dynamic>.from(rawOption)),
+              )
+              .toList();
+          return UserInputQuestion(
+            id: question['id']?.toString() ?? _uuid.v4(),
+            header: question['header']?.toString() ?? 'Input',
+            question: question['question']?.toString() ?? 'Provide input',
+            isOther: question['isOther'] == true || question['is_other'] == true,
+            isSecret:
+                question['isSecret'] == true || question['is_secret'] == true,
+            options: options,
+          );
+        })
+        .toList();
+
+    final request = UserInputRequest(
+      id: '$workspaceId::$requestId',
+      workspaceId: workspaceId,
+      threadId: threadId,
+      turnId:
+          params['turnId']?.toString() ??
+          params['turn_id']?.toString() ??
+          '',
+      itemId:
+          params['itemId']?.toString() ??
+          params['item_id']?.toString() ??
+          '',
+      requestId: requestId.toString(),
+      requestIdIsNumeric: requestId is num,
+      questions: questions,
+      createdAt: DateTime.now(),
+    );
+    _upsertUserInputRequest(request);
+
+    unawaited(
+      _appendTimelineEvent(
+        TimelineEvent(
+          id: _uuid.v4(),
+          workspaceId: workspaceId,
+          threadId: threadId,
+          type: TimelineEventType.approval,
+          timestamp: DateTime.now(),
+          message: 'Tool requested user input (${questions.length} question(s)).',
+          metadata: {'requestId': request.requestId, 'itemId': request.itemId},
+        ),
+      ),
+    );
+  }
+
+  bool _isApprovalRequestMethod(String? method) {
+    if (method == null) {
+      return false;
+    }
+    if (method.endsWith('requestApproval')) {
+      return true;
+    }
+    final normalized = method.toLowerCase();
+    return normalized == 'execcommandapproval' ||
+        normalized == 'applypatchapproval';
+  }
+
+  void _handleServerApprovalRequest({
+    required String workspaceId,
+    required String threadId,
+    required String method,
+    required Map<String, dynamic> payload,
+    required Map<String, dynamic> params,
+  }) {
+    final rpcRequestId = payload['id'];
+    if (rpcRequestId is! String && rpcRequestId is! num) {
+      return;
+    }
+
+    final normalizedMethod = method.toLowerCase();
+    final isCommand =
+        normalizedMethod.contains('commandexecution') ||
+        normalizedMethod.contains('execcommand');
+    final approvalType = isCommand
+        ? ApprovalType.command
+        : ApprovalType.fileWrite;
+    final itemId =
+        params['itemId']?.toString().trim() ??
+        params['item_id']?.toString().trim() ??
+        '';
+    final knownFilePaths = itemId.isEmpty
+        ? const <String>[]
+        : (_fileChangePathsByItem[_fileChangeItemKey(workspaceId, itemId)] ??
+              const <String>[]);
+    final command = params['command']?.toString().trim();
+    final target =
+        (isCommand
+                ? command
+                : params['path']?.toString().trim()) ??
+        (knownFilePaths.isNotEmpty ? knownFilePaths.join(', ') : null) ??
+        params['grantRoot']?.toString().trim() ??
+        params['grant_root']?.toString().trim() ??
+        itemId;
+    final reason =
+        params['reason']?.toString().trim().isNotEmpty == true
+        ? params['reason']!.toString().trim()
+        : 'Server requested approval.';
+
+    final request = ApprovalRequest(
+      id: '$workspaceId::$rpcRequestId',
+      workspaceId: workspaceId,
+      type: approvalType,
+      target: target,
+      reason: reason,
+      createdAt: DateTime.now(),
+      metadata: {
+        ...params,
+        'method': method,
+        'rpcRequestId': rpcRequestId,
+        'rpcRequestIdIsNumeric': rpcRequestId is num,
+      },
+    );
+
+    final policy =
+        state.policiesByWorkspace[workspaceId] ??
+        WorkspacePolicy.defaultFor(workspaceId);
+    if (approvalType == ApprovalType.command &&
+        command != null &&
+        command.isNotEmpty &&
+        policy.canRunCommand(command)) {
+      unawaited(
+        _autoResolveServerApproval(
+          request,
+          const {'decision': 'acceptForSession'},
+          auditAction: 'approval_auto_allow_command',
+          auditDetails: command,
+        ),
+      );
+      return;
+    }
+
+    if (approvalType == ApprovalType.fileWrite &&
+        knownFilePaths.isNotEmpty &&
+        knownFilePaths.every(policy.canWritePath)) {
+      unawaited(
+        _autoResolveServerApproval(
+          request,
+          const {'decision': 'acceptForSession'},
+          auditAction: 'approval_auto_allow_file',
+          auditDetails: knownFilePaths.join(', '),
+        ),
+      );
+      return;
+    }
+
+    _upsertApproval(request);
+  }
+
+  Future<void> _autoResolveServerApproval(
+    ApprovalRequest request,
+    Map<String, dynamic> response, {
+    required String auditAction,
+    required String auditDetails,
+  }) async {
+    final rpcRequestId = _rpcRequestIdFromMetadata(request.metadata);
+    if (rpcRequestId == null) {
+      _upsertApproval(request);
+      return;
+    }
+
+    try {
+      await _supervisor.sendResponse(
+        workspaceId: request.workspaceId,
+        requestId: rpcRequestId,
+        result: response,
+      );
+      await _addAudit(request.workspaceId, auditAction, auditDetails);
+      await _appendTimelineEvent(
+        TimelineEvent(
+          id: _uuid.v4(),
+          workspaceId: request.workspaceId,
+          threadId:
+              request.metadata['threadId']?.toString() ??
+              request.metadata['thread_id']?.toString() ??
+              state.selectedThreadId ??
+              'system',
+          type: TimelineEventType.approval,
+          timestamp: DateTime.now(),
+          message: auditAction == 'approval_auto_allow_file'
+              ? 'Auto-approved file change by policy allowlist.'
+              : 'Auto-approved command by policy allowlist.',
+        ),
+      );
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Auto-approval failed; keeping manual approval in queue.',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _upsertApproval(request);
+    }
   }
 
   void _addChangeFromPayload({
@@ -1647,8 +2270,11 @@ class AppController extends StateNotifier<AppState> {
     final direct = _firstNonEmptyString([
       payload['message'],
       payload['text'],
+      payload['delta'],
       params['message'],
       params['text'],
+      params['delta'],
+      params['output'],
     ]);
     if (direct != null) {
       return direct;
@@ -1872,6 +2498,50 @@ class AppController extends StateNotifier<AppState> {
     unawaited(_persistApprovals());
   }
 
+  void _upsertUserInputRequest(UserInputRequest request) {
+    final list = [...state.userInputRequests];
+    final index = list.indexWhere(
+      (item) =>
+          item.id == request.id ||
+          (item.workspaceId == request.workspaceId &&
+              item.requestId == request.requestId),
+    );
+    if (index >= 0) {
+      list[index] = request;
+    } else {
+      list.insert(0, request);
+    }
+    state = state.copyWith(userInputRequests: list);
+  }
+
+  Object? _rpcRequestIdFromMetadata(Map<String, dynamic> metadata) {
+    final raw = metadata['rpcRequestId'];
+    if (raw is num || raw is String) {
+      return raw;
+    }
+    final asString = raw?.toString();
+    if (asString == null || asString.trim().isEmpty) {
+      return null;
+    }
+    final isNumeric = metadata['rpcRequestIdIsNumeric'] == true;
+    if (!isNumeric) {
+      return asString;
+    }
+    return int.tryParse(asString) ?? asString;
+  }
+
+  Map<String, dynamic> _serverApprovalResponsePayload(
+    ApprovalDecision decision,
+  ) {
+    String mappedDecision = 'decline';
+    if (decision == ApprovalDecision.allowOnce) {
+      mappedDecision = 'accept';
+    } else if (decision == ApprovalDecision.allowAlways) {
+      mappedDecision = 'acceptForSession';
+    }
+    return {'decision': mappedDecision};
+  }
+
   WorkspacePolicy _policyAfterAllowAlways(
     WorkspacePolicy current,
     ApprovalRequest request,
@@ -1943,6 +2613,10 @@ class AppController extends StateNotifier<AppState> {
 
   String _backupKey(String workspaceId, String filePath) {
     return '$workspaceId::$filePath';
+  }
+
+  String _fileChangeItemKey(String workspaceId, String itemId) {
+    return '$workspaceId::$itemId';
   }
 
   Future<void> _persistAll() async {

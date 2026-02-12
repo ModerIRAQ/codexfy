@@ -1,6 +1,6 @@
 # codexfy Roadmap (PRD Progress Checklist)
 
-Last updated: 2026-02-11
+Last updated: 2026-02-12
 
 Legend:
 - `[x]` Implemented
@@ -16,7 +16,7 @@ Legend:
 - [x] Safe diff review + apply/reject
 - [x] Approval & permission system
 - [x] Git awareness and rollback safety
-- [ ] Strong diagnostics and fault tolerance (partial: diagnostics are strong; fault-tolerance UX still has gaps)
+- [ ] Strong diagnostics and fault tolerance (partial: now includes runtime error boundary + uncaught error logging, but long-run soak validation is still pending)
 
 ### Explicit Non-goals (v1)
 - [x] Full code editor / LSP (not implemented by design)
@@ -30,7 +30,7 @@ Legend:
 - [x] User-owned safety (approvals + apply/reject + rollback)
 - [x] Native Windows first (Flutter desktop, no WSL requirement)
 - [x] Recoverability over automation (backup + git restore paths)
-- [ ] Future-proofing complete (partial: raw JSONL logging exists; protocol schema generation is not present)
+- [ ] Future-proofing complete (partial: raw JSONL logging + protocol method manifest/unknown-method warnings exist; automatic schema generation is still not present)
 
 ## 3) High-Level Architecture Components
 
@@ -110,8 +110,8 @@ Legend:
 #### D1. Timeline Rendering
 - [x] Unified event model
 - [x] Streaming UI updates
-- [ ] Filters (partial: UI filter currently only includes `userMessage` and `agentMessage`)
-- [ ] Search (partial: search effectively applies to the currently limited timeline view)
+- [x] Filters
+- [x] Search
 
 #### D2. Raw Protocol Viewer (Dev Tool)
 - [x] JSONL viewer panel
@@ -136,7 +136,7 @@ Legend:
 
 #### F2. Policy Configuration
 - [x] Policy editor
-- [ ] Enforcement logic (partial: read-only and allowed paths are enforced; allowed commands are modeled but not fully enforced in execution paths)
+- [ ] Enforcement logic (partial: read-only + allowed paths are enforced for local writes; command allowlist is enforced for server command approvals; server file approvals auto-allow when file paths are discoverable from item events, but can still be limited by protocol payload detail)
 
 ### EPIC G — Git Integration (Baseline)
 
@@ -155,7 +155,7 @@ Legend:
 - [x] Virtualized lists
 
 #### H2. Fault Tolerance
-- [ ] Error boundaries (not explicit as dedicated UI boundaries)
+- [x] Error boundaries
 - [x] Recovery UI
 
 ### EPIC I — Security & Audit
@@ -188,6 +188,18 @@ Legend:
 - [ ] Error recovery UX (partial)
 - [x] Settings & policy UI
 
+## 6.1) Codex v2 Parity Additions (Implemented)
+
+- [x] JSON-RPC server request response path (`sendResponse`) wired
+- [x] Command/file approval requests from app-server now resolve back to server
+- [x] `item/tool/requestUserInput` capture + UI + response workflow
+- [x] `turn/interrupt` action from UI
+- [x] `thread/fork` action from UI
+- [x] `thread/archive` action from UI
+- [x] `thread/unarchive` action from UI
+- [x] Archived thread list UI section per workspace
+- [x] Protocol method manifest + unknown app-server method warning log
+
 ## 7) Deferred / Future Features (Explicit PRD)
 
 - [x] Embedded editor / LSP (deferred)
@@ -203,6 +215,5 @@ Legend:
 - [ ] App runs for hours without leaks (not yet validated in this checklist)
 - [ ] No data loss on crash (partially mitigated with backups, not fully proven)
 - [x] All Codex actions are reviewable and reversible (with known partials above)
-- [ ] Clear upgrade path for protocol changes (partial: raw logs exist, schema generation missing)
+- [ ] Clear upgrade path for protocol changes (partial: raw logs + protocol manifest warnings exist, full schema generation pipeline still missing)
 - [x] Windows users do not need WSL
-

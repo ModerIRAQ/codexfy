@@ -152,6 +152,28 @@ class CodexProcessSupervisor {
     );
   }
 
+  Future<void> sendResponse({
+    required String workspaceId,
+    required Object requestId,
+    required Map<String, dynamic> result,
+  }) async {
+    final session = _sessions[workspaceId];
+    if (session == null || session.process == null) {
+      throw StateError(
+        'Codex session is not running for workspace $workspaceId.',
+      );
+    }
+
+    final response = <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': requestId,
+      'result': result,
+    };
+    final encoded = jsonEncode(response);
+    session.process!.stdin.writeln(encoded);
+    await _loggingService.logProtocol(encoded, workspaceId: workspaceId);
+  }
+
   Future<Map<String, dynamic>> _sendRequestToSession(
     _WorkspaceSession session, {
     required String method,

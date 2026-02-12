@@ -518,6 +518,128 @@ class ApprovalRequest {
   }
 }
 
+class UserInputOption {
+  const UserInputOption({required this.label, required this.description});
+
+  final String label;
+  final String description;
+
+  Map<String, dynamic> toJson() {
+    return {'label': label, 'description': description};
+  }
+
+  factory UserInputOption.fromJson(Map<String, dynamic> json) {
+    return UserInputOption(
+      label: json['label']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+    );
+  }
+}
+
+class UserInputQuestion {
+  const UserInputQuestion({
+    required this.id,
+    required this.header,
+    required this.question,
+    required this.isOther,
+    required this.isSecret,
+    required this.options,
+  });
+
+  final String id;
+  final String header;
+  final String question;
+  final bool isOther;
+  final bool isSecret;
+  final List<UserInputOption> options;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'header': header,
+      'question': question,
+      'isOther': isOther,
+      'isSecret': isSecret,
+      'options': options.map((option) => option.toJson()).toList(),
+    };
+  }
+
+  factory UserInputQuestion.fromJson(Map<String, dynamic> json) {
+    final optionsRaw = (json['options'] as List? ?? const [])
+        .whereType<Map>()
+        .map((entry) => UserInputOption.fromJson(Map<String, dynamic>.from(entry)))
+        .toList();
+    return UserInputQuestion(
+      id: json['id']?.toString() ?? '',
+      header: json['header']?.toString() ?? '',
+      question: json['question']?.toString() ?? '',
+      isOther: json['isOther'] == true,
+      isSecret: json['isSecret'] == true,
+      options: optionsRaw,
+    );
+  }
+}
+
+class UserInputRequest {
+  const UserInputRequest({
+    required this.id,
+    required this.workspaceId,
+    required this.threadId,
+    required this.turnId,
+    required this.itemId,
+    required this.requestId,
+    required this.requestIdIsNumeric,
+    required this.questions,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String workspaceId;
+  final String threadId;
+  final String turnId;
+  final String itemId;
+  final String requestId;
+  final bool requestIdIsNumeric;
+  final List<UserInputQuestion> questions;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'workspaceId': workspaceId,
+      'threadId': threadId,
+      'turnId': turnId,
+      'itemId': itemId,
+      'requestId': requestId,
+      'requestIdIsNumeric': requestIdIsNumeric,
+      'questions': questions.map((question) => question.toJson()).toList(),
+      'createdAt': createdAt.toIso8601String(),
+    };
+  }
+
+  factory UserInputRequest.fromJson(Map<String, dynamic> json) {
+    final questionsRaw = (json['questions'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (entry) => UserInputQuestion.fromJson(Map<String, dynamic>.from(entry)),
+        )
+        .toList();
+    return UserInputRequest(
+      id: json['id']?.toString() ?? '',
+      workspaceId: json['workspaceId']?.toString() ?? '',
+      threadId: json['threadId']?.toString() ?? '',
+      turnId: json['turnId']?.toString() ?? '',
+      itemId: json['itemId']?.toString() ?? '',
+      requestId: json['requestId']?.toString() ?? '',
+      requestIdIsNumeric: json['requestIdIsNumeric'] == true,
+      questions: questionsRaw,
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+              DateTime.now(),
+    );
+  }
+}
+
 class WorkspacePolicy {
   const WorkspacePolicy({
     required this.workspaceId,

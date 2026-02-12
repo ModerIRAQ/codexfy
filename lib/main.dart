@@ -5,10 +5,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'src/services/logging_service.dart';
 import 'src/ui/home_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (details) {
+    return Material(
+      color: const Color(0xFF220E13),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            'A UI error occurred.\n${details.exceptionAsString()}',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
+  };
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    Zone.current.handleUncaughtError(
+      details.exception,
+      details.stack ?? StackTrace.empty,
+    );
+  };
 
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     await windowManager.ensureInitialized();
@@ -26,7 +48,29 @@ Future<void> main() async {
     );
   }
 
-  runApp(const ProviderScope(child: CodexfyApp()));
+  runZonedGuarded(
+    () => runApp(const ProviderScope(child: CodexfyApp())),
+    (error, stackTrace) {
+      unawaited(_logUnhandledError(error, stackTrace));
+    },
+  );
+}
+
+Future<void> _logUnhandledError(Object error, StackTrace stackTrace) async {
+  final logging = LoggingService();
+  try {
+    await logging.initialize();
+    await logging.logError(
+      'Unhandled app error',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  } catch (_) {
+    stderr.writeln('Unhandled app error: $error');
+    stderr.writeln(stackTrace);
+  } finally {
+    await logging.dispose();
+  }
 }
 
 class CodexfyApp extends StatelessWidget {

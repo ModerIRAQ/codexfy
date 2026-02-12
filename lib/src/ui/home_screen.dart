@@ -56,6 +56,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final selectedWorkspace = appState.selectedWorkspace;
     final selectedThreadId = appState.selectedThreadId;
     final timelineEvents = _filteredTimeline(appState);
+    final selectedTimelineKey =
+        appState.selectedWorkspaceId != null && selectedThreadId != null
+        ? '${appState.selectedWorkspaceId}::$selectedThreadId'
+        : null;
+    final hasActiveTurn =
+        selectedTimelineKey != null &&
+        appState.activeTurnIdByThread.containsKey(selectedTimelineKey);
 
     return Scaffold(
       appBar: AppBar(
@@ -100,6 +107,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           }
                           await controller.createThread();
                         },
+                        onForkThread: (workspaceId, threadId) async {
+                          if (appState.selectedWorkspaceId != workspaceId) {
+                            await controller.selectWorkspace(workspaceId);
+                          }
+                          await controller.forkThread(threadId);
+                        },
+                        onArchiveThread: (workspaceId, threadId) async {
+                          if (appState.selectedWorkspaceId != workspaceId) {
+                            await controller.selectWorkspace(workspaceId);
+                          }
+                          await controller.archiveThread(threadId);
+                        },
+                        onUnarchiveThread: (workspaceId, threadId) async {
+                          if (appState.selectedWorkspaceId != workspaceId) {
+                            await controller.selectWorkspace(workspaceId);
+                          }
+                          await controller.unarchiveThread(threadId);
+                        },
                         onSelectThread: (workspaceId, threadId) async {
                           if (appState.selectedWorkspaceId != workspaceId) {
                             await controller.selectWorkspace(workspaceId);
@@ -127,6 +152,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             appState.selectedWorkspaceId != null,
                         onChangeFilter: controller.setTimelineFilter,
                         onSearchChanged: controller.setTimelineSearch,
+                        hasActiveTurn: hasActiveTurn,
+                        onInterrupt: controller.interruptTurn,
                         onSend: () async {
                           final message = _messageController.text;
                           if (message.trim().isEmpty) {
@@ -182,6 +209,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         onToggleRawProtocol: controller.toggleRawProtocol,
                         onLoadGitDiff: controller.loadGitDiff,
                         onRestoreGitFile: controller.restoreGitFile,
+                        onRespondUserInput: (
+                          requestId,
+                          answersByQuestion,
+                        ) => controller.respondToUserInput(
+                          requestId,
+                          answersByQuestion: answersByQuestion,
+                        ),
                       ),
                     ),
                   ],
@@ -226,18 +260,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   List<TimelineEvent> _filteredTimeline(AppState state) {
     final filter = state.settings.selectedFilter;
-    const allowedTypes = {
-      TimelineEventType.userMessage,
-      TimelineEventType.agentMessage,
-    };
-    final effectiveFilter = allowedTypes.contains(filter) ? filter : null;
     final search = state.settings.timelineSearch.trim().toLowerCase();
 
     return state.selectedTimeline.where((event) {
-      if (!allowedTypes.contains(event.type)) {
-        return false;
-      }
-      if (effectiveFilter != null && event.type != effectiveFilter) {
+      if (filter != null && event.type != filter) {
         return false;
       }
       if (search.isNotEmpty) {
@@ -288,6 +314,9 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
     required this.onRemoveWorkspace,
     required this.onSelectWorkspace,
     required this.onCreateThread,
+    required this.onForkThread,
+    required this.onArchiveThread,
+    required this.onUnarchiveThread,
     required this.onSelectThread,
     required this.onRestartCodex,
   });
@@ -297,6 +326,11 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
   final VoidCallback? onRemoveWorkspace;
   final Future<void> Function(String workspaceId) onSelectWorkspace;
   final Future<void> Function(String workspaceId) onCreateThread;
+  final Future<void> Function(String workspaceId, String threadId) onForkThread;
+  final Future<void> Function(String workspaceId, String threadId)
+  onArchiveThread;
+  final Future<void> Function(String workspaceId, String threadId)
+  onUnarchiveThread;
   final Future<void> Function(String workspaceId, String threadId)
   onSelectThread;
   final VoidCallback? onRestartCodex;
@@ -351,6 +385,9 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                 final status = appState.codexStatusByWorkspace[workspace.id];
                 final threads =
                     appState.threadsByWorkspace[workspace.id] ?? const [];
+                final archivedThreads =
+                    appState.archivedThreadsByWorkspace[workspace.id] ??
+                    const [];
                 final subtitle = [
                   workspace.gitBranch ?? 'No branch',
                   workspace.gitDirty ? 'dirty' : 'clean',
@@ -420,7 +457,7 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'No threads yet',
+                              'No active threads',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ),
@@ -436,7 +473,7 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                                   contentPadding: const EdgeInsets.fromLTRB(
                                     18,
                                     0,
-                                    12,
+                                    4,
                                     0,
                                   ),
                                   selected:
@@ -457,8 +494,71 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
                                   subtitle: Text(
                                     '${thread.status.name} | ${DateFormat.Hm().format(thread.updatedAt)}',
                                   ),
+                                  trailing: PopupMenuButton<String>(
+                                    tooltip: 'Thread actions',
+                                    onSelected: (value) {
+                                      if (value == 'fork') {
+                                        onForkThread(workspace.id, thread.id);
+                                      } else if (value == 'archive') {
+                                        onArchiveThread(workspace.id, thread.id);
+                                      }
+                                    },
+                                    itemBuilder: (context) => const [
+                                      PopupMenuItem<String>(
+                                        value: 'fork',
+                                        child: Text('Fork'),
+                                      ),
+                                      PopupMenuItem<String>(
+                                        value: 'archive',
+                                        child: Text('Archive'),
+                                      ),
+                                    ],
+                                  ),
                                   onTap: () =>
                                       onSelectThread(workspace.id, thread.id),
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (archivedThreads.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                          child: ExpansionTile(
+                            dense: true,
+                            title: Text(
+                              'Archived (${archivedThreads.length})',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            children: [
+                              for (final thread in archivedThreads)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    0,
+                                    8,
+                                    0,
+                                  ),
+                                  leading: const Icon(
+                                    Icons.archive_outlined,
+                                    size: 16,
+                                  ),
+                                  title: Text(
+                                    thread.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    DateFormat.yMd().add_Hm().format(
+                                      thread.updatedAt,
+                                    ),
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.unarchive_outlined),
+                                    tooltip: 'Unarchive',
+                                    onPressed: () =>
+                                        onUnarchiveThread(workspace.id, thread.id),
+                                  ),
                                 ),
                             ],
                           ),
@@ -683,8 +783,10 @@ class _TimelinePanel extends StatelessWidget {
     required this.messageController,
     required this.searchController,
     required this.canSend,
+    required this.hasActiveTurn,
     required this.onChangeFilter,
     required this.onSearchChanged,
+    required this.onInterrupt,
     required this.onSend,
     required this.onNewThreadFromPrompt,
   });
@@ -695,8 +797,10 @@ class _TimelinePanel extends StatelessWidget {
   final TextEditingController messageController;
   final TextEditingController searchController;
   final bool canSend;
+  final bool hasActiveTurn;
   final ValueChanged<TimelineEventType?> onChangeFilter;
   final ValueChanged<String> onSearchChanged;
+  final VoidCallback onInterrupt;
   final VoidCallback onSend;
   final VoidCallback onNewThreadFromPrompt;
 
@@ -727,10 +831,7 @@ class _TimelinePanel extends StatelessWidget {
                       value: null,
                       child: Text('All events'),
                     ),
-                    ...const [
-                      TimelineEventType.userMessage,
-                      TimelineEventType.agentMessage,
-                    ].map(
+                    ...TimelineEventType.values.map(
                       (type) => DropdownMenuItem<TimelineEventType?>(
                         value: type,
                         child: Text(type.name),
@@ -836,6 +937,12 @@ class _TimelinePanel extends StatelessWidget {
                     icon: const Icon(Icons.add_circle_outline),
                     label: const Text('New Thread'),
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: hasActiveTurn ? onInterrupt : null,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Interrupt'),
+                  ),
                 ],
               ),
             ],
@@ -924,6 +1031,7 @@ class _RightPanel extends StatelessWidget {
     required this.onToggleRawProtocol,
     required this.onLoadGitDiff,
     required this.onRestoreGitFile,
+    required this.onRespondUserInput,
   });
 
   final AppState appState;
@@ -939,6 +1047,8 @@ class _RightPanel extends StatelessWidget {
   final ValueChanged<bool> onToggleRawProtocol;
   final ValueChanged<String> onLoadGitDiff;
   final ValueChanged<String> onRestoreGitFile;
+  final Future<void> Function(String, Map<String, List<String>>)
+  onRespondUserInput;
 
   @override
   Widget build(BuildContext context) {
@@ -947,7 +1057,7 @@ class _RightPanel extends StatelessWidget {
         : appState.gitSnapshotsByWorkspace[appState.selectedWorkspaceId!];
 
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Column(
         children: [
           TabBar(
@@ -958,6 +1068,7 @@ class _RightPanel extends StatelessWidget {
               Tab(text: 'Approvals'),
               Tab(text: 'Git'),
               Tab(text: 'Policy'),
+              Tab(text: 'Input'),
               Tab(text: 'Logs'),
               Tab(text: 'Audit'),
             ],
@@ -988,6 +1099,10 @@ class _RightPanel extends StatelessWidget {
                   commandsController: policyCommandsController,
                   onReadOnlyChanged: onPolicyReadOnlyChanged,
                   onSave: onSavePolicy,
+                ),
+                _UserInputTab(
+                  requests: appState.pendingUserInputRequests,
+                  onSubmit: onRespondUserInput,
                 ),
                 _LogsTab(
                   enabled: appState.settings.showRawProtocol,
@@ -1331,6 +1446,153 @@ class _PolicyTab extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _UserInputTab extends StatefulWidget {
+  const _UserInputTab({
+    required this.requests,
+    required this.onSubmit,
+  });
+
+  final List<UserInputRequest> requests;
+  final Future<void> Function(String, Map<String, List<String>>) onSubmit;
+
+  @override
+  State<_UserInputTab> createState() => _UserInputTabState();
+}
+
+class _UserInputTabState extends State<_UserInputTab> {
+  final Map<String, TextEditingController> _controllers = {};
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _controllerFor(String key, {String? initialValue}) {
+    return _controllers.putIfAbsent(
+      key,
+      () => TextEditingController(text: initialValue),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.requests.isEmpty) {
+      return const Center(child: Text('No pending tool input requests'));
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(8),
+      itemCount: widget.requests.length,
+      itemBuilder: (context, index) {
+        final request = widget.requests[index];
+        return Card(
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Request ${request.requestId}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'thread: ${request.threadId} | turn: ${request.turnId}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                for (final question in request.questions) ...[
+                  Text(
+                    question.header.isEmpty ? 'Question' : question.header,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(question.question),
+                  const SizedBox(height: 6),
+                  if (question.options.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final option in question.options)
+                          Chip(
+                            label: Text(option.label),
+                          ),
+                      ],
+                    ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _controllerFor(
+                      '${request.id}::${question.id}',
+                      initialValue: question.options.isNotEmpty
+                          ? question.options.first.label
+                          : null,
+                    ),
+                    obscureText: question.isSecret,
+                    minLines: 1,
+                    maxLines: question.isSecret ? 1 : 3,
+                    decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                      hintText: question.options.isEmpty
+                          ? 'Enter answer'
+                          : 'Enter answer(s), comma-separated',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final answersByQuestion = <String, List<String>>{};
+                      for (final question in request.questions) {
+                        final controller = _controllerFor(
+                          '${request.id}::${question.id}',
+                        );
+                        final typed = controller.text
+                            .split(',')
+                            .map((value) => value.trim())
+                            .where((value) => value.isNotEmpty)
+                            .toList();
+                        if (typed.isNotEmpty) {
+                          answersByQuestion[question.id] = typed;
+                        } else if (question.options.isNotEmpty) {
+                          answersByQuestion[question.id] = [
+                            question.options.first.label,
+                          ];
+                        }
+                      }
+
+                      await widget.onSubmit(request.id, answersByQuestion);
+                      if (!mounted) {
+                        return;
+                      }
+                      setState(() {
+                        for (final question in request.questions) {
+                          _controllers.remove(
+                            '${request.id}::${question.id}',
+                          )?.dispose();
+                        }
+                      });
+                    },
+                    icon: const Icon(Icons.send_outlined),
+                    label: const Text('Submit Answers'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
