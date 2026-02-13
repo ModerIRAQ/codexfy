@@ -48,12 +48,12 @@ Future<void> main() async {
     );
   }
 
-  runZonedGuarded(
-    () => runApp(const ProviderScope(child: CodexfyApp())),
-    (error, stackTrace) {
-      unawaited(_logUnhandledError(error, stackTrace));
-    },
-  );
+  runZonedGuarded(() => runApp(const ProviderScope(child: CodexfyApp())), (
+    error,
+    stackTrace,
+  ) {
+    unawaited(_logUnhandledError(error, stackTrace));
+  });
 }
 
 Future<void> _logUnhandledError(Object error, StackTrace stackTrace) async {
@@ -99,6 +99,15 @@ class CodexfyApp extends StatelessWidget {
           onSecondary: const Color(0xFF001A38),
           error: const Color(0xFFFF6D79),
         );
+    final textTheme =
+        Typography.material2021(
+          platform: TargetPlatform.windows,
+          colorScheme: scheme,
+        ).white.apply(
+          fontFamily: 'Segoe UI',
+          displayColor: scheme.onSurface,
+          bodyColor: scheme.onSurface,
+        );
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -108,28 +117,106 @@ class CodexfyApp extends StatelessWidget {
         colorScheme: scheme,
         brightness: Brightness.dark,
         scaffoldBackgroundColor: canvas,
+        textTheme: textTheme.copyWith(
+          titleLarge: textTheme.titleLarge?.copyWith(
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+          ),
+          titleMedium: textTheme.titleMedium?.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.1,
+          ),
+          labelLarge: textTheme.labelLarge?.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+          ),
+          bodyLarge: textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.45),
+          bodyMedium: textTheme.bodyMedium?.copyWith(
+            fontSize: 13.5,
+            height: 1.4,
+          ),
+          bodySmall: textTheme.bodySmall?.copyWith(
+            fontSize: 12.5,
+            height: 1.3,
+            color: scheme.onSurface.withValues(alpha: 0.76),
+          ),
+        ),
         dividerTheme: DividerThemeData(
           color: scheme.outlineVariant,
           thickness: 1,
           space: 1,
         ),
         appBarTheme: AppBarTheme(
-          backgroundColor: const Color(0xFF0C131F),
+          backgroundColor: const Color(0xFF090F19),
           foregroundColor: scheme.onSurface,
+          titleTextStyle: textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.3,
+          ),
+          toolbarHeight: 56,
+          surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
-        cardTheme: const CardThemeData(margin: EdgeInsets.zero, elevation: 0),
+        cardTheme: CardThemeData(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          color: const Color(0xFF0E1623),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.7),
+            ),
+          ),
+        ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFF131D2B),
-          border: const OutlineInputBorder(),
+          fillColor: const Color(0xFF111B2A),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: scheme.outlineVariant),
+          ),
           enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: scheme.outlineVariant),
           ),
           focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: scheme.primary),
           ),
+          labelStyle: TextStyle(
+            color: scheme.onSurface.withValues(alpha: 0.86),
+            fontWeight: FontWeight.w600,
+          ),
           hintStyle: TextStyle(color: scheme.onSurface.withValues(alpha: 0.72)),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            textStyle: textTheme.labelLarge,
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            side: BorderSide(color: scheme.outline),
+            textStyle: textTheme.labelLarge,
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(textStyle: textTheme.labelLarge),
         ),
       ),
       home: const HomeScreen(),

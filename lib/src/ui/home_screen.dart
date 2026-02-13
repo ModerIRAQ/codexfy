@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 
 import '../controllers/app_controller.dart';
 import '../models/models.dart';
+import '../services/codex_process_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -87,138 +88,149 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final compact = constraints.maxWidth < 1360;
-                return Row(
-                  children: [
-                    Flexible(
-                      flex: compact ? 31 : 27,
-                      child: _WorkspaceAndThreadPanel(
-                        appState: appState,
-                        onAddWorkspace: controller.pickAndAddWorkspace,
-                        onRemoveWorkspace: selectedWorkspace == null
-                            ? null
-                            : () => controller.removeWorkspace(
-                                selectedWorkspace.id,
-                              ),
-                        onSelectWorkspace: controller.selectWorkspace,
-                        onCreateThread: (workspaceId) async {
-                          if (appState.selectedWorkspaceId != workspaceId) {
-                            await controller.selectWorkspace(workspaceId);
-                          }
-                          await controller.createThread();
-                        },
-                        onForkThread: (workspaceId, threadId) async {
-                          if (appState.selectedWorkspaceId != workspaceId) {
-                            await controller.selectWorkspace(workspaceId);
-                          }
-                          await controller.forkThread(threadId);
-                        },
-                        onArchiveThread: (workspaceId, threadId) async {
-                          if (appState.selectedWorkspaceId != workspaceId) {
-                            await controller.selectWorkspace(workspaceId);
-                          }
-                          await controller.archiveThread(threadId);
-                        },
-                        onUnarchiveThread: (workspaceId, threadId) async {
-                          if (appState.selectedWorkspaceId != workspaceId) {
-                            await controller.selectWorkspace(workspaceId);
-                          }
-                          await controller.unarchiveThread(threadId);
-                        },
-                        onSelectThread: (workspaceId, threadId) async {
-                          if (appState.selectedWorkspaceId != workspaceId) {
-                            await controller.selectWorkspace(workspaceId);
-                          }
-                          await controller.resumeThread(threadId);
-                        },
-                        onRestartCodex: selectedWorkspace == null
-                            ? null
-                            : () => controller.restartCodexForWorkspace(
-                                selectedWorkspace.id,
-                              ),
-                      ),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Flexible(
-                      flex: compact ? 39 : 43,
-                      child: _TimelinePanel(
-                        appState: appState,
-                        selectedThreadId: selectedThreadId,
-                        timelineEvents: timelineEvents,
-                        messageController: _messageController,
-                        searchController: _searchController,
-                        canSend:
-                            !appState.sendingMessage &&
-                            appState.selectedWorkspaceId != null,
-                        onChangeFilter: controller.setTimelineFilter,
-                        onSearchChanged: controller.setTimelineSearch,
-                        hasActiveTurn: hasActiveTurn,
-                        onInterrupt: controller.interruptTurn,
-                        onSend: () async {
-                          final message = _messageController.text;
-                          if (message.trim().isEmpty) {
-                            return;
-                          }
-                          await controller.sendMessage(message);
-                          if (!mounted) {
-                            return;
-                          }
-                          _messageController.clear();
-                        },
-                        onNewThreadFromPrompt: () async {
-                          final prompt = _messageController.text;
-                          await controller.createThread(initialPrompt: prompt);
-                          if (!mounted || prompt.trim().isEmpty) {
-                            return;
-                          }
-                          _messageController.clear();
-                        },
-                      ),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Flexible(
-                      flex: compact ? 30 : 30,
-                      child: _RightPanel(
-                        appState: appState,
-                        policyReadOnly: _policyReadOnly,
-                        policyPathsController: _policyPathsController,
-                        policyCommandsController: _policyCommandsController,
-                        onPolicyReadOnlyChanged: (value) {
-                          setState(() {
-                            _policyReadOnly = value;
-                          });
-                        },
-                        onSavePolicy: selectedWorkspace == null
-                            ? null
-                            : () => controller.updatePolicy(
-                                workspaceId: selectedWorkspace.id,
-                                readOnlyMode: _policyReadOnly,
-                                allowedPathsCsv: _policyPathsController.text,
-                                allowedCommandsCsv:
-                                    _policyCommandsController.text,
-                              ),
-                        onApplyChange: controller.applyChange,
-                        onRejectChange: controller.rejectChange,
-                        onRollbackFile: selectedWorkspace == null
-                            ? null
-                            : (filePath) => controller.rollbackFile(
-                                selectedWorkspace.id,
-                                filePath,
-                              ),
-                        onResolveApproval: controller.resolveApproval,
-                        onToggleRawProtocol: controller.toggleRawProtocol,
-                        onLoadGitDiff: controller.loadGitDiff,
-                        onRestoreGitFile: controller.restoreGitFile,
-                        onRespondUserInput: (
-                          requestId,
-                          answersByQuestion,
-                        ) => controller.respondToUserInput(
-                          requestId,
-                          answersByQuestion: answersByQuestion,
+                final compact = constraints.maxWidth < 1420;
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        flex: compact ? 31 : 25,
+                        child: _PanelSurface(
+                          child: _WorkspaceAndThreadPanel(
+                            appState: appState,
+                            onAddWorkspace: controller.pickAndAddWorkspace,
+                            onRemoveWorkspace: selectedWorkspace == null
+                                ? null
+                                : () => controller.removeWorkspace(
+                                    selectedWorkspace.id,
+                                  ),
+                            onSelectWorkspace: controller.selectWorkspace,
+                            onCreateThread: (workspaceId) async {
+                              if (appState.selectedWorkspaceId != workspaceId) {
+                                await controller.selectWorkspace(workspaceId);
+                              }
+                              await controller.createThread();
+                            },
+                            onForkThread: (workspaceId, threadId) async {
+                              if (appState.selectedWorkspaceId != workspaceId) {
+                                await controller.selectWorkspace(workspaceId);
+                              }
+                              await controller.forkThread(threadId);
+                            },
+                            onArchiveThread: (workspaceId, threadId) async {
+                              if (appState.selectedWorkspaceId != workspaceId) {
+                                await controller.selectWorkspace(workspaceId);
+                              }
+                              await controller.archiveThread(threadId);
+                            },
+                            onUnarchiveThread: (workspaceId, threadId) async {
+                              if (appState.selectedWorkspaceId != workspaceId) {
+                                await controller.selectWorkspace(workspaceId);
+                              }
+                              await controller.unarchiveThread(threadId);
+                            },
+                            onSelectThread: (workspaceId, threadId) async {
+                              if (appState.selectedWorkspaceId != workspaceId) {
+                                await controller.selectWorkspace(workspaceId);
+                              }
+                              await controller.resumeThread(threadId);
+                            },
+                            onRestartCodex: selectedWorkspace == null
+                                ? null
+                                : () => controller.restartCodexForWorkspace(
+                                    selectedWorkspace.id,
+                                  ),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Flexible(
+                        flex: compact ? 42 : 50,
+                        child: _PanelSurface(
+                          child: _TimelinePanel(
+                            appState: appState,
+                            selectedThreadId: selectedThreadId,
+                            timelineEvents: timelineEvents,
+                            messageController: _messageController,
+                            searchController: _searchController,
+                            canSend:
+                                !appState.sendingMessage &&
+                                appState.selectedWorkspaceId != null,
+                            onChangeFilter: controller.setTimelineFilter,
+                            onSearchChanged: controller.setTimelineSearch,
+                            hasActiveTurn: hasActiveTurn,
+                            onInterrupt: controller.interruptTurn,
+                            onSend: () async {
+                              final message = _messageController.text;
+                              if (message.trim().isEmpty) {
+                                return;
+                              }
+                              await controller.sendMessage(message);
+                              if (!mounted) {
+                                return;
+                              }
+                              _messageController.clear();
+                            },
+                            onNewThreadFromPrompt: () async {
+                              final prompt = _messageController.text;
+                              await controller.createThread(
+                                initialPrompt: prompt,
+                              );
+                              if (!mounted || prompt.trim().isEmpty) {
+                                return;
+                              }
+                              _messageController.clear();
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        flex: compact ? 27 : 25,
+                        child: _PanelSurface(
+                          child: _RightPanel(
+                            appState: appState,
+                            policyReadOnly: _policyReadOnly,
+                            policyPathsController: _policyPathsController,
+                            policyCommandsController: _policyCommandsController,
+                            onPolicyReadOnlyChanged: (value) {
+                              setState(() {
+                                _policyReadOnly = value;
+                              });
+                            },
+                            onSavePolicy: selectedWorkspace == null
+                                ? null
+                                : () => controller.updatePolicy(
+                                    workspaceId: selectedWorkspace.id,
+                                    readOnlyMode: _policyReadOnly,
+                                    allowedPathsCsv:
+                                        _policyPathsController.text,
+                                    allowedCommandsCsv:
+                                        _policyCommandsController.text,
+                                  ),
+                            onApplyChange: controller.applyChange,
+                            onRejectChange: controller.rejectChange,
+                            onRollbackFile: selectedWorkspace == null
+                                ? null
+                                : (filePath) => controller.rollbackFile(
+                                    selectedWorkspace.id,
+                                    filePath,
+                                  ),
+                            onResolveApproval: controller.resolveApproval,
+                            onToggleRawProtocol: controller.toggleRawProtocol,
+                            onLoadGitDiff: controller.loadGitDiff,
+                            onRestoreGitFile: controller.restoreGitFile,
+                            onRespondUserInput:
+                                (requestId, answersByQuestion) =>
+                                    controller.respondToUserInput(
+                                      requestId,
+                                      answersByQuestion: answersByQuestion,
+                                    ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 );
               },
             ),
@@ -307,6 +319,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+class _PanelSurface extends StatelessWidget {
+  const _PanelSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(16), child: child),
+    );
+  }
+}
+
 class _WorkspaceAndThreadPanel extends StatelessWidget {
   const _WorkspaceAndThreadPanel({
     required this.appState,
@@ -337,249 +375,434 @@ class _WorkspaceAndThreadPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surface,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: Row(
-              children: [
-                Icon(
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 12, 10),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
                   Icons.workspaces_outline,
                   size: 18,
-                  color: Theme.of(context).colorScheme.primary,
+                  color: scheme.primary,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Workspaces',
-                    style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Workspaces',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '${appState.workspaces.length} configured',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Add workspace',
+                onPressed: onAddWorkspace,
+                icon: const Icon(Icons.create_new_folder_outlined),
+              ),
+              IconButton(
+                tooltip: 'Restart codex session',
+                onPressed: onRestartCodex,
+                icon: const Icon(Icons.restart_alt_outlined),
+              ),
+              IconButton(
+                tooltip: 'Remove selected workspace',
+                onPressed: onRemoveWorkspace,
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: appState.workspaces.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.folder_off_outlined,
+                          size: 36,
+                          color: scheme.outline,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No workspace yet',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Add a local folder to start creating threads.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.icon(
+                          onPressed: onAddWorkspace,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add Workspace'),
+                        ),
+                      ],
+                    ),
                   ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                  itemCount: appState.workspaces.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final workspace = appState.workspaces[index];
+                    final isSelected =
+                        workspace.id == appState.selectedWorkspaceId;
+                    final status =
+                        appState.codexStatusByWorkspace[workspace.id];
+                    final threads =
+                        appState.threadsByWorkspace[workspace.id] ?? const [];
+                    final archivedThreads =
+                        appState.archivedThreadsByWorkspace[workspace.id] ??
+                        const [];
+                    return _WorkspaceCard(
+                      workspace: workspace,
+                      status: status,
+                      threads: threads,
+                      archivedThreads: archivedThreads,
+                      isSelected: isSelected,
+                      selectedThreadId: appState.selectedThreadId,
+                      onSelectWorkspace: () => onSelectWorkspace(workspace.id),
+                      onCreateThread: () => onCreateThread(workspace.id),
+                      onSelectThread: (threadId) =>
+                          onSelectThread(workspace.id, threadId),
+                      onForkThread: (threadId) =>
+                          onForkThread(workspace.id, threadId),
+                      onArchiveThread: (threadId) =>
+                          onArchiveThread(workspace.id, threadId),
+                      onUnarchiveThread: (threadId) =>
+                          onUnarchiveThread(workspace.id, threadId),
+                    );
+                  },
                 ),
-                IconButton(
-                  tooltip: 'Add workspace',
-                  onPressed: onAddWorkspace,
-                  icon: const Icon(Icons.create_new_folder_outlined),
+        ),
+      ],
+    );
+  }
+}
+
+class _WorkspaceCard extends StatelessWidget {
+  const _WorkspaceCard({
+    required this.workspace,
+    required this.status,
+    required this.threads,
+    required this.archivedThreads,
+    required this.isSelected,
+    required this.selectedThreadId,
+    required this.onSelectWorkspace,
+    required this.onCreateThread,
+    required this.onSelectThread,
+    required this.onForkThread,
+    required this.onArchiveThread,
+    required this.onUnarchiveThread,
+  });
+
+  final Workspace workspace;
+  final CodexSessionStatus? status;
+  final List<ThreadSummary> threads;
+  final List<ThreadSummary> archivedThreads;
+  final bool isSelected;
+  final String? selectedThreadId;
+  final VoidCallback onSelectWorkspace;
+  final VoidCallback onCreateThread;
+  final ValueChanged<String> onSelectThread;
+  final ValueChanged<String> onForkThread;
+  final ValueChanged<String> onArchiveThread;
+  final ValueChanged<String> onUnarchiveThread;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 170),
+      decoration: BoxDecoration(
+        color: isSelected
+            ? scheme.primaryContainer.withValues(alpha: 0.28)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isSelected
+              ? scheme.primary.withValues(alpha: 0.58)
+              : scheme.outlineVariant,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onSelectWorkspace,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: status?.running == true
+                            ? scheme.primary
+                            : scheme.outline,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _workspaceLabel(workspace.path),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            workspace.path,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if ((status?.restartAttempts ?? 0) > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.errorContainer.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${status?.restartAttempts ?? 0}',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: 'Remove selected workspace',
-                  onPressed: onRemoveWorkspace,
-                  icon: const Icon(Icons.delete_outline),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _WorkspaceMetaChip(
+                  icon: Icons.account_tree_outlined,
+                  text: workspace.gitBranch ?? 'No branch',
                 ),
-                IconButton(
-                  tooltip: 'Restart codex session',
-                  onPressed: onRestartCodex,
-                  icon: const Icon(Icons.restart_alt_outlined),
+                _WorkspaceMetaChip(
+                  icon: workspace.gitDirty
+                      ? Icons.edit_note_outlined
+                      : Icons.task_alt_outlined,
+                  text: workspace.gitDirty ? 'Dirty' : 'Clean',
+                ),
+                _WorkspaceMetaChip(
+                  icon: status?.running == true
+                      ? Icons.play_circle_outline
+                      : Icons.pause_circle_outline,
+                  text: status?.running == true ? 'Server on' : 'Server off',
                 ),
               ],
             ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-              itemCount: appState.workspaces.length,
-              itemBuilder: (context, index) {
-                final workspace = appState.workspaces[index];
-                final isSelected = workspace.id == appState.selectedWorkspaceId;
-                final status = appState.codexStatusByWorkspace[workspace.id];
-                final threads =
-                    appState.threadsByWorkspace[workspace.id] ?? const [];
-                final archivedThreads =
-                    appState.archivedThreadsByWorkspace[workspace.id] ??
-                    const [];
-                final subtitle = [
-                  workspace.gitBranch ?? 'No branch',
-                  workspace.gitDirty ? 'dirty' : 'clean',
-                  status?.running == true
-                      ? 'server: running'
-                      : 'server: stopped',
-                ].join(' | ');
-
-                return Card(
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+            if (isSelected) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(
+                    'Threads',
+                    style: Theme.of(context).textTheme.labelLarge,
                   ),
-                  color: isSelected
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : null,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: onCreateThread,
+                    icon: const Icon(Icons.add_comment_outlined),
+                    label: const Text('New'),
+                  ),
+                ],
+              ),
+              if (threads.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                  child: Text(
+                    'No active threads',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              for (final thread in threads)
+                Material(
+                  color: thread.id == selectedThreadId
+                      ? scheme.primary.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => onSelectThread(thread.id),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 7, 2, 7),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.subdirectory_arrow_right_rounded,
+                            size: 18,
+                            color: _threadStatusColor(thread.status, scheme),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  thread.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                Text(
+                                  '${_threadStatusLabel(thread.status)} · ${DateFormat.Hm().format(thread.updatedAt)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: 'Thread actions',
+                            onSelected: (value) {
+                              if (value == 'fork') {
+                                onForkThread(thread.id);
+                              } else if (value == 'archive') {
+                                onArchiveThread(thread.id);
+                              }
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem<String>(
+                                value: 'fork',
+                                child: Text('Fork'),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'archive',
+                                child: Text('Archive'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (archivedThreads.isNotEmpty)
+                Theme(
+                  data: Theme.of(
+                    context,
+                  ).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 2),
+                    childrenPadding: const EdgeInsets.only(bottom: 6),
+                    title: Text(
+                      'Archived (${archivedThreads.length})',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                     children: [
-                      ListTile(
-                        dense: true,
-                        selected: isSelected,
-                        onTap: () => onSelectWorkspace(workspace.id),
-                        leading: Icon(
-                          status?.running == true
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_unchecked,
-                          size: 14,
-                          color: status?.running == true
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.outline,
-                        ),
-                        title: Text(
-                          _workspaceLabel(workspace.path),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              workspace.path,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                        trailing:
-                            status?.restartAttempts != null &&
-                                (status?.restartAttempts ?? 0) > 0
-                            ? CircleAvatar(
-                                radius: 10,
-                                child: Text('${status?.restartAttempts ?? 0}'),
-                              )
-                            : null,
-                      ),
-                      const Divider(height: 1),
-                      if (threads.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'No active threads',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
+                      for (final thread in archivedThreads)
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            10,
+                            0,
+                            2,
+                            0,
                           ),
-                        )
-                      else
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                          child: Column(
-                            children: [
-                              for (final thread in threads)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.fromLTRB(
-                                    18,
-                                    0,
-                                    4,
-                                    0,
-                                  ),
-                                  selected:
-                                      thread.id == appState.selectedThreadId,
-                                  leading: Icon(
-                                    Icons.subdirectory_arrow_right,
-                                    size: 18,
-                                    color: _threadStatusColor(
-                                      thread.status,
-                                      Theme.of(context).colorScheme,
-                                    ),
-                                  ),
-                                  title: Text(
-                                    thread.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    '${thread.status.name} | ${DateFormat.Hm().format(thread.updatedAt)}',
-                                  ),
-                                  trailing: PopupMenuButton<String>(
-                                    tooltip: 'Thread actions',
-                                    onSelected: (value) {
-                                      if (value == 'fork') {
-                                        onForkThread(workspace.id, thread.id);
-                                      } else if (value == 'archive') {
-                                        onArchiveThread(workspace.id, thread.id);
-                                      }
-                                    },
-                                    itemBuilder: (context) => const [
-                                      PopupMenuItem<String>(
-                                        value: 'fork',
-                                        child: Text('Fork'),
-                                      ),
-                                      PopupMenuItem<String>(
-                                        value: 'archive',
-                                        child: Text('Archive'),
-                                      ),
-                                    ],
-                                  ),
-                                  onTap: () =>
-                                      onSelectThread(workspace.id, thread.id),
-                                ),
-                            ],
+                          leading: Icon(
+                            Icons.archive_outlined,
+                            size: 16,
+                            color: scheme.outline,
+                          ),
+                          title: Text(
+                            thread.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            DateFormat.yMd().add_Hm().format(thread.updatedAt),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.unarchive_outlined),
+                            tooltip: 'Unarchive',
+                            onPressed: () => onUnarchiveThread(thread.id),
                           ),
                         ),
-                      if (archivedThreads.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                          child: ExpansionTile(
-                            dense: true,
-                            title: Text(
-                              'Archived (${archivedThreads.length})',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            children: [
-                              for (final thread in archivedThreads)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.fromLTRB(
-                                    18,
-                                    0,
-                                    8,
-                                    0,
-                                  ),
-                                  leading: const Icon(
-                                    Icons.archive_outlined,
-                                    size: 16,
-                                  ),
-                                  title: Text(
-                                    thread.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    DateFormat.yMd().add_Hm().format(
-                                      thread.updatedAt,
-                                    ),
-                                  ),
-                                  trailing: IconButton(
-                                    icon: const Icon(Icons.unarchive_outlined),
-                                    tooltip: 'Unarchive',
-                                    onPressed: () =>
-                                        onUnarchiveThread(workspace.id, thread.id),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () => onCreateThread(workspace.id),
-                            icon: const Icon(Icons.add_comment_outlined),
-                            label: const Text('New Thread'),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceMetaChip extends StatelessWidget {
+  const _WorkspaceMetaChip({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: scheme.onSurface.withValues(alpha: 0.8)),
+          const SizedBox(width: 5),
+          Text(text, style: Theme.of(context).textTheme.labelSmall),
         ],
       ),
     );
@@ -806,26 +1029,63 @@ class _TimelinePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final userEvents = timelineEvents
+        .where((event) => event.type == TimelineEventType.userMessage)
+        .length;
+    final agentEvents = timelineEvents
+        .where((event) => event.type == TimelineEventType.agentMessage)
+        .length;
+    final selectedWorkspace = appState.selectedWorkspace;
+
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            selectedThreadId == null
-                ? 'Select a workspace and thread'
-                : 'Timeline: $selectedThreadId',
-            style: Theme.of(context).textTheme.titleLarge,
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      selectedThreadId == null
+                          ? 'Select a workspace and thread'
+                          : 'Chat $selectedThreadId',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      selectedWorkspace == null
+                          ? 'Pick a workspace to start chatting.'
+                          : _workspaceLabel(selectedWorkspace.path),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              _TimelineStatChip(
+                label: 'Events',
+                value: '${timelineEvents.length}',
+              ),
+              const SizedBox(width: 8),
+              _TimelineStatChip(label: 'User', value: '$userEvents'),
+              const SizedBox(width: 8),
+              _TimelineStatChip(label: 'Agent', value: '$agentEvents'),
+            ],
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              SizedBox(
-                width: 210,
+              Expanded(
                 child: DropdownButtonFormField<TimelineEventType?>(
                   key: ValueKey(appState.settings.selectedFilter),
-                  // ignore: deprecated_member_use
-                  value: appState.settings.selectedFilter,
+                  initialValue: appState.settings.selectedFilter,
                   items: [
                     const DropdownMenuItem<TimelineEventType?>(
                       value: null,
@@ -839,23 +1099,18 @@ class _TimelinePanel extends StatelessWidget {
                     ),
                   ],
                   onChanged: onChangeFilter,
-                  decoration: const InputDecoration(
-                    labelText: 'Filter',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+                  decoration: const InputDecoration(labelText: 'Filter'),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
+                flex: 2,
                 child: TextField(
                   controller: searchController,
                   onChanged: onSearchChanged,
                   decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    isDense: true,
                     prefixIcon: Icon(Icons.search),
-                    hintText: 'Search timeline',
+                    hintText: 'Search messages and events',
                   ),
                 ),
               ),
@@ -865,19 +1120,22 @@ class _TimelinePanel extends StatelessWidget {
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.24),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: scheme.outlineVariant),
               ),
               child: timelineEvents.isEmpty
-                  ? const Center(
-                      child: Text('No events yet. Start by sending a message.'),
+                  ? Center(
+                      child: Text(
+                        'No events yet. Send your first message to start.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
                     )
-                  : ListView.builder(
+                  : ListView.separated(
                       reverse: true,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
                       itemCount: timelineEvents.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 2),
                       itemBuilder: (context, index) {
                         final event =
                             timelineEvents[timelineEvents.length - 1 - index];
@@ -887,11 +1145,16 @@ class _TimelinePanel extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Shortcuts(
+          Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Column(
+              children: [
+                Shortcuts(
                   shortcuts: const <ShortcutActivator, Intent>{
                     SingleActivator(LogicalKeyboardKey.enter):
                         _SendMessageIntent(),
@@ -911,41 +1174,91 @@ class _TimelinePanel extends StatelessWidget {
                     },
                     child: TextField(
                       controller: messageController,
-                      minLines: 2,
-                      maxLines: 6,
+                      minLines: 3,
+                      maxLines: 8,
+                      style: Theme.of(context).textTheme.bodyLarge,
                       decoration: const InputDecoration(
                         hintText:
-                            'Ask Codex to plan or edit files... (Enter to send, Shift+Enter for newline)',
+                            'Ask Codex to plan or edit files. Enter sends, Shift+Enter adds a new line.',
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                children: [
-                  FilledButton.icon(
-                    onPressed: canSend ? onSend : null,
-                    icon: const Icon(Icons.send_outlined),
-                    label: const Text('Send'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: appState.sendingMessage
-                        ? null
-                        : onNewThreadFromPrompt,
-                    icon: const Icon(Icons.add_circle_outline),
-                    label: const Text('New Thread'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: hasActiveTurn ? onInterrupt : null,
-                    icon: const Icon(Icons.stop_circle_outlined),
-                    label: const Text('Interrupt'),
-                  ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Tip: include file names and expected output for faster results.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: appState.sendingMessage
+                              ? null
+                              : onNewThreadFromPrompt,
+                          icon: const Icon(Icons.add_circle_outline),
+                          label: const Text('New Thread'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: hasActiveTurn ? onInterrupt : null,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('Interrupt'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: canSend ? onSend : null,
+                          icon: const Icon(Icons.send_outlined),
+                          label: const Text('Send'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimelineStatChip extends StatelessWidget {
+  const _TimelineStatChip({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSurface.withValues(alpha: 0.74),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -964,6 +1277,11 @@ class _TimelineEventTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isUser = event.type == TimelineEventType.userMessage;
+    final isAgent = event.type == TimelineEventType.agentMessage;
+    final isConversation = isUser || isAgent;
+
     final icon = switch (event.type) {
       TimelineEventType.userMessage => Icons.person_outline,
       TimelineEventType.agentMessage => Icons.smart_toy_outlined,
@@ -975,41 +1293,106 @@ class _TimelineEventTile extends StatelessWidget {
     };
 
     final color = switch (event.type) {
-      TimelineEventType.userMessage => Colors.blue,
-      TimelineEventType.agentMessage => Colors.teal,
-      TimelineEventType.toolCall => Colors.indigo,
-      TimelineEventType.diff => Colors.deepOrange,
-      TimelineEventType.approval => Colors.amber.shade800,
-      TimelineEventType.error => Colors.red,
-      TimelineEventType.system => Colors.grey,
+      TimelineEventType.userMessage => scheme.primary,
+      TimelineEventType.agentMessage => scheme.secondary,
+      TimelineEventType.toolCall => const Color(0xFF78A5FF),
+      TimelineEventType.diff => const Color(0xFFFF9E68),
+      TimelineEventType.approval => const Color(0xFFF8C76C),
+      TimelineEventType.error => scheme.error,
+      TimelineEventType.system => scheme.outline,
     };
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${event.type.name} • ${DateFormat.Hms().format(event.timestamp)}',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                ),
-              ],
+    final background = switch (event.type) {
+      TimelineEventType.userMessage => scheme.primaryContainer.withValues(
+        alpha: 0.34,
+      ),
+      TimelineEventType.agentMessage =>
+        scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+      TimelineEventType.toolCall => const Color(
+        0xFF15253F,
+      ).withValues(alpha: 0.75),
+      TimelineEventType.diff => const Color(0xFF2B1E14).withValues(alpha: 0.78),
+      TimelineEventType.approval => const Color(
+        0xFF302612,
+      ).withValues(alpha: 0.82),
+      TimelineEventType.error => scheme.errorContainer.withValues(alpha: 0.42),
+      TimelineEventType.system => scheme.surfaceContainerHighest.withValues(
+        alpha: 0.18,
+      ),
+    };
+    final borderColor = switch (event.type) {
+      TimelineEventType.userMessage => scheme.primary.withValues(alpha: 0.55),
+      TimelineEventType.agentMessage => scheme.outlineVariant,
+      TimelineEventType.toolCall => const Color(0xFF2E4B77),
+      TimelineEventType.diff => const Color(0xFF875537),
+      TimelineEventType.approval => const Color(0xFF8D6D2D),
+      TimelineEventType.error => scheme.error.withValues(alpha: 0.68),
+      TimelineEventType.system => scheme.outlineVariant,
+    };
+
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: isConversation ? 820 : 980),
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(14),
+              topRight: const Radius.circular(14),
+              bottomLeft: Radius.circular(isUser ? 14 : 6),
+              bottomRight: Radius.circular(isUser ? 6 : 14),
             ),
-            const SizedBox(height: 8),
-            if (event.type == TimelineEventType.userMessage ||
-                event.type == TimelineEventType.agentMessage)
-              MarkdownBody(data: event.message)
-            else
-              SelectableText(event.message),
-          ],
+            border: Border.all(color: borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: color, size: 17),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      _eventTypeLabel(event.type),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelLarge?.copyWith(color: color),
+                    ),
+                  ),
+                  Text(
+                    DateFormat.Hms().format(event.timestamp),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (isConversation)
+                MarkdownBody(
+                  data: event.message,
+                  styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
+                      .copyWith(
+                        p: Theme.of(context).textTheme.bodyLarge,
+                        code: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(fontFamily: 'Consolas'),
+                        blockquote: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(
+                              color: scheme.onSurface.withValues(alpha: 0.84),
+                            ),
+                      ),
+                )
+              else
+                SelectableText(
+                  event.message,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(height: 1.45),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1052,6 +1435,7 @@ class _RightPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final snapshot = appState.selectedWorkspaceId == null
         ? null
         : appState.gitSnapshotsByWorkspace[appState.selectedWorkspaceId!];
@@ -1060,57 +1444,63 @@ class _RightPanel extends StatelessWidget {
       length: 7,
       child: Column(
         children: [
-          TabBar(
-            isScrollable: true,
-            labelPadding: const EdgeInsets.symmetric(horizontal: 14),
-            tabs: const [
-              Tab(text: 'Changes'),
-              Tab(text: 'Approvals'),
-              Tab(text: 'Git'),
-              Tab(text: 'Policy'),
-              Tab(text: 'Input'),
-              Tab(text: 'Logs'),
-              Tab(text: 'Audit'),
-            ],
+          Container(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
+            child: TabBar(
+              isScrollable: true,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+              tabs: const [
+                Tab(text: 'Changes'),
+                Tab(text: 'Approvals'),
+                Tab(text: 'Git'),
+                Tab(text: 'Policy'),
+                Tab(text: 'Input'),
+                Tab(text: 'Logs'),
+                Tab(text: 'Audit'),
+              ],
+            ),
           ),
           Expanded(
-            child: TabBarView(
-              children: [
-                _ChangesTab(
-                  appState: appState,
-                  onApplyChange: onApplyChange,
-                  onRejectChange: onRejectChange,
-                  onRollbackFile: onRollbackFile,
-                ),
-                _ApprovalsTab(
-                  appState: appState,
-                  onResolveApproval: onResolveApproval,
-                ),
-                _GitTab(
-                  snapshot: snapshot,
-                  selectedDiffFile: appState.selectedGitDiffFile,
-                  diffPreview: appState.gitDiffPreview,
-                  onLoadDiff: onLoadGitDiff,
-                  onRestoreFile: onRestoreGitFile,
-                ),
-                _PolicyTab(
-                  readOnly: policyReadOnly,
-                  pathsController: policyPathsController,
-                  commandsController: policyCommandsController,
-                  onReadOnlyChanged: onPolicyReadOnlyChanged,
-                  onSave: onSavePolicy,
-                ),
-                _UserInputTab(
-                  requests: appState.pendingUserInputRequests,
-                  onSubmit: onRespondUserInput,
-                ),
-                _LogsTab(
-                  enabled: appState.settings.showRawProtocol,
-                  lines: appState.rawProtocolLines,
-                  onToggle: onToggleRawProtocol,
-                ),
-                _AuditTab(entries: appState.auditEntries),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: TabBarView(
+                children: [
+                  _ChangesTab(
+                    appState: appState,
+                    onApplyChange: onApplyChange,
+                    onRejectChange: onRejectChange,
+                    onRollbackFile: onRollbackFile,
+                  ),
+                  _ApprovalsTab(
+                    appState: appState,
+                    onResolveApproval: onResolveApproval,
+                  ),
+                  _GitTab(
+                    snapshot: snapshot,
+                    selectedDiffFile: appState.selectedGitDiffFile,
+                    diffPreview: appState.gitDiffPreview,
+                    onLoadDiff: onLoadGitDiff,
+                    onRestoreFile: onRestoreGitFile,
+                  ),
+                  _PolicyTab(
+                    readOnly: policyReadOnly,
+                    pathsController: policyPathsController,
+                    commandsController: policyCommandsController,
+                    onReadOnlyChanged: onPolicyReadOnlyChanged,
+                    onSave: onSavePolicy,
+                  ),
+                  _UserInputTab(
+                    requests: appState.pendingUserInputRequests,
+                    onSubmit: onRespondUserInput,
+                  ),
+                  _LogsTab(
+                    enabled: appState.settings.showRawProtocol,
+                    lines: appState.rawProtocolLines,
+                    onToggle: onToggleRawProtocol,
+                  ),
+                  _AuditTab(entries: appState.auditEntries),
+                ],
+              ),
             ),
           ),
         ],
@@ -1451,10 +1841,7 @@ class _PolicyTab extends StatelessWidget {
 }
 
 class _UserInputTab extends StatefulWidget {
-  const _UserInputTab({
-    required this.requests,
-    required this.onSubmit,
-  });
+  const _UserInputTab({required this.requests, required this.onSubmit});
 
   final List<UserInputRequest> requests;
   final Future<void> Function(String, Map<String, List<String>>) onSubmit;
@@ -1523,9 +1910,7 @@ class _UserInputTabState extends State<_UserInputTab> {
                       runSpacing: 6,
                       children: [
                         for (final option in question.options)
-                          Chip(
-                            label: Text(option.label),
-                          ),
+                          Chip(label: Text(option.label)),
                       ],
                     ),
                   const SizedBox(height: 6),
@@ -1578,9 +1963,9 @@ class _UserInputTabState extends State<_UserInputTab> {
                       }
                       setState(() {
                         for (final question in request.questions) {
-                          _controllers.remove(
-                            '${request.id}::${question.id}',
-                          )?.dispose();
+                          _controllers
+                              .remove('${request.id}::${question.id}')
+                              ?.dispose();
                         }
                       });
                     },
@@ -1770,6 +2155,27 @@ Color _threadStatusColor(ThreadStatus status, ColorScheme scheme) {
     ThreadStatus.idle => scheme.secondary,
     ThreadStatus.completed => Colors.green.shade400,
     ThreadStatus.failed => scheme.error,
+  };
+}
+
+String _threadStatusLabel(ThreadStatus status) {
+  return switch (status) {
+    ThreadStatus.active => 'Active',
+    ThreadStatus.idle => 'Idle',
+    ThreadStatus.completed => 'Completed',
+    ThreadStatus.failed => 'Failed',
+  };
+}
+
+String _eventTypeLabel(TimelineEventType type) {
+  return switch (type) {
+    TimelineEventType.userMessage => 'You',
+    TimelineEventType.agentMessage => 'Assistant',
+    TimelineEventType.toolCall => 'Tool call',
+    TimelineEventType.diff => 'Proposed change',
+    TimelineEventType.approval => 'Approval',
+    TimelineEventType.error => 'Error',
+    TimelineEventType.system => 'System',
   };
 }
 
