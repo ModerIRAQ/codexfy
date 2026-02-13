@@ -30,6 +30,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   bool _policyReadOnly = false;
   String? _loadedPolicyWorkspaceId;
+  int _centerPanelTabIndex = 0;
 
   @override
   void dispose() {
@@ -155,11 +156,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         flex: compact ? 42 : 50,
                         child: _PanelSurface(
                           child: _TimelinePanel(
+                            key: ValueKey(_centerPanelTabIndex),
                             appState: appState,
                             selectedThreadId: selectedThreadId,
                             timelineEvents: timelineEvents,
                             messageController: _messageController,
                             searchController: _searchController,
+                            centerPanelTabIndex: _centerPanelTabIndex,
+                            onCenterPanelTabChanged: (index) {
+                              if (_centerPanelTabIndex == index) {
+                                return;
+                              }
+                              setState(() {
+                                _centerPanelTabIndex = index;
+                              });
+                            },
                             canSend:
                                 !appState.sendingMessage &&
                                 appState.selectedWorkspaceId != null,
@@ -250,8 +261,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   ),
                             onResolveApproval: controller.resolveApproval,
                             onToggleRawProtocol: controller.toggleRawProtocol,
-                            onLoadGitDiff: controller.loadGitDiff,
-                            onRestoreGitFile: controller.restoreGitFile,
+                            onLoadGitDiff: (filePath) async {
+                              await controller.loadGitDiff(filePath);
+                              if (!mounted || _centerPanelTabIndex == 1) {
+                                return;
+                              }
+                              setState(() {
+                                _centerPanelTabIndex = 1;
+                              });
+                            },
                             onRespondUserInput:
                                 (requestId, answersByQuestion) =>
                                     controller.respondToUserInput(
@@ -1051,11 +1069,14 @@ class _DoctorCard extends StatelessWidget {
 
 class _TimelinePanel extends StatelessWidget {
   const _TimelinePanel({
+    super.key,
     required this.appState,
     required this.selectedThreadId,
     required this.timelineEvents,
     required this.messageController,
     required this.searchController,
+    required this.centerPanelTabIndex,
+    required this.onCenterPanelTabChanged,
     required this.canSend,
     required this.planModeEnabled,
     required this.onPlanModeChanged,
@@ -1079,6 +1100,8 @@ class _TimelinePanel extends StatelessWidget {
   final List<TimelineEvent> timelineEvents;
   final TextEditingController messageController;
   final TextEditingController searchController;
+  final int centerPanelTabIndex;
+  final ValueChanged<int> onCenterPanelTabChanged;
   final bool canSend;
   final bool planModeEnabled;
   final ValueChanged<bool> onPlanModeChanged;
@@ -1106,296 +1129,431 @@ class _TimelinePanel extends StatelessWidget {
         .where((event) => event.type == TimelineEventType.agentMessage)
         .length;
     final selectedWorkspace = appState.selectedWorkspace;
+    final safeTabIndex = centerPanelTabIndex < 0
+        ? 0
+        : (centerPanelTabIndex > 1 ? 1 : centerPanelTabIndex);
+    final snapshot = appState.selectedWorkspaceId == null
+        ? null
+        : appState.gitSnapshotsByWorkspace[appState.selectedWorkspaceId!];
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      selectedThreadId == null
-                          ? 'Select a workspace and thread'
-                          : 'Chat $selectedThreadId',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      selectedWorkspace == null
-                          ? 'Pick a workspace to start chatting.'
-                          : _workspaceLabel(selectedWorkspace.path),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              _TimelineStatChip(
-                label: 'Events',
-                value: '${timelineEvents.length}',
-              ),
-              const SizedBox(width: 8),
-              _TimelineStatChip(label: 'User', value: '$userEvents'),
-              const SizedBox(width: 8),
-              _TimelineStatChip(label: 'Agent', value: '$agentEvents'),
-            ],
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final compactFilters = constraints.maxWidth < 720;
-              final filterField = DropdownButtonFormField<TimelineEventType?>(
-                key: ValueKey(appState.settings.selectedFilter),
-                // ignore: deprecated_member_use
-                value: appState.settings.selectedFilter,
-                isExpanded: true,
-                items: [
-                  const DropdownMenuItem<TimelineEventType?>(
-                    value: null,
-                    child: Text('All events'),
-                  ),
-                  ...TimelineEventType.values.map(
-                    (type) => DropdownMenuItem<TimelineEventType?>(
-                      value: type,
-                      child: Text(
-                        _eventTypeLabel(type),
+    return DefaultTabController(
+      key: ValueKey(safeTabIndex),
+      length: 2,
+      initialIndex: safeTabIndex,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        selectedThreadId == null
+                            ? 'Select a workspace and thread'
+                            : 'Chat $selectedThreadId',
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleLarge,
                       ),
-                    ),
+                      const SizedBox(height: 2),
+                      Text(
+                        selectedWorkspace == null
+                            ? 'Pick a workspace to start chatting.'
+                            : _workspaceLabel(selectedWorkspace.path),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ),
-                ],
-                onChanged: onChangeFilter,
-                decoration: const InputDecoration(labelText: 'Filter'),
-              );
-              final searchField = TextField(
-                controller: searchController,
-                onChanged: onSearchChanged,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search messages and events',
                 ),
-              );
-              if (compactFilters) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    filterField,
-                    const SizedBox(height: 10),
-                    searchField,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: filterField),
-                  const SizedBox(width: 10),
-                  Expanded(flex: 2, child: searchField),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: Container(
+                _TimelineStatChip(
+                  label: 'Events',
+                  value: '${timelineEvents.length}',
+                ),
+                const SizedBox(width: 8),
+                _TimelineStatChip(label: 'User', value: '$userEvents'),
+                const SizedBox(width: 8),
+                _TimelineStatChip(label: 'Agent', value: '$agentEvents'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.24),
-                borderRadius: BorderRadius.circular(14),
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: scheme.outlineVariant),
               ),
-              child: timelineEvents.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No events yet. Send your first message to start.',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    )
-                  : ListView.separated(
-                      reverse: true,
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-                      itemCount: timelineEvents.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 2),
-                      itemBuilder: (context, index) {
-                        final event =
-                            timelineEvents[timelineEvents.length - 1 - index];
-                        return _TimelineEventTile(event: event);
+              child: TabBar(
+                onTap: onCenterPanelTabChanged,
+                tabs: const [
+                  Tab(text: 'Chat'),
+                  Tab(text: 'Diff Editor'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _buildChatTab(context: context, scheme: scheme),
+                  _buildDiffTab(
+                    context: context,
+                    scheme: scheme,
+                    snapshot: snapshot,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChatTab({
+    required BuildContext context,
+    required ColorScheme scheme,
+  }) {
+    return Column(
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final compactFilters = constraints.maxWidth < 720;
+            final filterField = DropdownButtonFormField<TimelineEventType?>(
+              key: ValueKey(appState.settings.selectedFilter),
+              // ignore: deprecated_member_use
+              value: appState.settings.selectedFilter,
+              isExpanded: true,
+              items: [
+                const DropdownMenuItem<TimelineEventType?>(
+                  value: null,
+                  child: Text('All events'),
+                ),
+                ...TimelineEventType.values.map(
+                  (type) => DropdownMenuItem<TimelineEventType?>(
+                    value: type,
+                    child: Text(
+                      _eventTypeLabel(type),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+              onChanged: onChangeFilter,
+              decoration: const InputDecoration(labelText: 'Filter'),
+            );
+            final searchField = TextField(
+              controller: searchController,
+              onChanged: onSearchChanged,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search messages and events',
+              ),
+            );
+            if (compactFilters) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  filterField,
+                  const SizedBox(height: 10),
+                  searchField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: filterField),
+                const SizedBox(width: 10),
+                Expanded(flex: 2, child: searchField),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.24),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: timelineEvents.isEmpty
+                ? Center(
+                    child: Text(
+                      'No events yet. Send your first message to start.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  )
+                : ListView.separated(
+                    reverse: true,
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+                    itemCount: timelineEvents.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 2),
+                    itemBuilder: (context, index) {
+                      final event =
+                          timelineEvents[timelineEvents.length - 1 - index];
+                      return _TimelineEventTile(event: event);
+                    },
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+          child: Column(
+            children: [
+              Shortcuts(
+                shortcuts: const <ShortcutActivator, Intent>{
+                  SingleActivator(LogicalKeyboardKey.enter): _SendMessageIntent(),
+                  SingleActivator(LogicalKeyboardKey.numpadEnter):
+                      _SendMessageIntent(),
+                },
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    _SendMessageIntent: CallbackAction<_SendMessageIntent>(
+                      onInvoke: (intent) {
+                        if (canSend) {
+                          onSend();
+                        }
+                        return null;
                       },
                     ),
+                  },
+                  child: TextField(
+                    controller: messageController,
+                    minLines: 3,
+                    maxLines: 8,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'Ask Codex to plan or edit files. Enter sends, Shift+Enter adds a new line.',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    selected: planModeEnabled,
+                    showCheckmark: false,
+                    avatar: const Icon(Icons.rule_folder_outlined, size: 16),
+                    label: Text(
+                      planModeEnabled ? 'Plan Mode: On' : 'Plan Mode: Off',
+                    ),
+                    onSelected: onPlanModeChanged,
+                  ),
+                  SizedBox(
+                    width: 220,
+                    child: DropdownButtonFormField<String>(
+                      // ignore: deprecated_member_use
+                      value: modelOptions.contains(selectedModel)
+                          ? selectedModel
+                          : modelOptions.first,
+                      isExpanded: true,
+                      items: modelOptions
+                          .map(
+                            (model) => DropdownMenuItem<String>(
+                              value: model,
+                              child: Text(
+                                model,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: onModelChanged,
+                      decoration: const InputDecoration(
+                        labelText: 'Model',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 160,
+                    child: DropdownButtonFormField<ChatReasoningEffort>(
+                      // ignore: deprecated_member_use
+                      value: selectedEffort,
+                      isExpanded: true,
+                      items: ChatReasoningEffort.values
+                          .map(
+                            (effort) => DropdownMenuItem<ChatReasoningEffort>(
+                              value: effort,
+                              child: Text(_effortLabel(effort)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: onEffortChanged,
+                      decoration: const InputDecoration(
+                        labelText: 'Effort',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 190,
+                    child: DropdownButtonFormField<ChatPermissionPreset>(
+                      // ignore: deprecated_member_use
+                      value: selectedPermissionPreset,
+                      isExpanded: true,
+                      items: ChatPermissionPreset.values
+                          .map(
+                            (preset) => DropdownMenuItem<ChatPermissionPreset>(
+                              value: preset,
+                              child: Text(_permissionPresetLabel(preset)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: onPermissionPresetChanged,
+                      decoration: const InputDecoration(
+                        labelText: 'Permissions',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Tip: include file names and expected output for faster results.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: appState.sendingMessage
+                            ? null
+                            : onNewThreadFromPrompt,
+                        icon: const Icon(Icons.add_circle_outline),
+                        label: const Text('New Thread'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: hasActiveTurn ? onInterrupt : null,
+                        icon: const Icon(Icons.stop_circle_outlined),
+                        label: const Text('Interrupt'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: canSend ? onSend : null,
+                        icon: const Icon(Icons.send_outlined),
+                        label: const Text('Send'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDiffTab({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required GitSnapshot? snapshot,
+  }) {
+    if (appState.selectedWorkspaceId == null) {
+      return const Center(child: Text('Select a workspace first.'));
+    }
+    if (snapshot == null) {
+      return const Center(child: Text('Git status is not loaded yet.'));
+    }
+    if (!snapshot.isRepo) {
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(snapshot.error ?? 'Not a git repository.'),
+      );
+    }
+
+    final selectedDiffFile = appState.selectedGitDiffFile;
+    final diffPreview = appState.gitDiffPreview;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _TimelineStatChip(label: 'Branch', value: snapshot.branch ?? '-'),
+            _TimelineStatChip(
+              label: 'Changed Files',
+              value: '${snapshot.allChanged.length}',
+            ),
+            _TimelineStatChip(
+              label: 'Selected',
+              value: selectedDiffFile == null ? 'None' : '1',
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (selectedDiffFile != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.24),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Text(
+              selectedDiffFile,
+              style: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(fontFamily: 'Consolas'),
             ),
           ),
-          const SizedBox(height: 12),
-          Container(
+        if (selectedDiffFile != null) const SizedBox(height: 10),
+        Expanded(
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: scheme.outlineVariant),
             ),
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            child: Column(
-              children: [
-                Shortcuts(
-                  shortcuts: const <ShortcutActivator, Intent>{
-                    SingleActivator(LogicalKeyboardKey.enter):
-                        _SendMessageIntent(),
-                    SingleActivator(LogicalKeyboardKey.numpadEnter):
-                        _SendMessageIntent(),
-                  },
-                  child: Actions(
-                    actions: <Type, Action<Intent>>{
-                      _SendMessageIntent: CallbackAction<_SendMessageIntent>(
-                        onInvoke: (intent) {
-                          if (canSend) {
-                            onSend();
-                          }
-                          return null;
-                        },
-                      ),
-                    },
-                    child: TextField(
-                      controller: messageController,
-                      minLines: 3,
-                      maxLines: 8,
-                      style: Theme.of(context).textTheme.bodyLarge,
-                      decoration: const InputDecoration(
-                        hintText:
-                            'Ask Codex to plan or edit files. Enter sends, Shift+Enter adds a new line.',
+            child: diffPreview == null
+                ? Center(
+                    child: Text(
+                      'Select a file in the Git panel to open its diff.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: SelectableText(
+                      diffPreview,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFamily: 'Consolas',
+                        height: 1.4,
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilterChip(
-                      selected: planModeEnabled,
-                      showCheckmark: false,
-                      avatar: const Icon(Icons.rule_folder_outlined, size: 16),
-                      label: Text(
-                        planModeEnabled ? 'Plan Mode: On' : 'Plan Mode: Off',
-                      ),
-                      onSelected: onPlanModeChanged,
-                    ),
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButtonFormField<String>(
-                        // ignore: deprecated_member_use
-                        value: modelOptions.contains(selectedModel)
-                            ? selectedModel
-                            : modelOptions.first,
-                        isExpanded: true,
-                        items: modelOptions
-                            .map(
-                              (model) => DropdownMenuItem<String>(
-                                value: model,
-                                child: Text(
-                                  model,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: onModelChanged,
-                        decoration: const InputDecoration(
-                          labelText: 'Model',
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 160,
-                      child: DropdownButtonFormField<ChatReasoningEffort>(
-                        // ignore: deprecated_member_use
-                        value: selectedEffort,
-                        isExpanded: true,
-                        items: ChatReasoningEffort.values
-                            .map(
-                              (effort) => DropdownMenuItem<ChatReasoningEffort>(
-                                value: effort,
-                                child: Text(_effortLabel(effort)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: onEffortChanged,
-                        decoration: const InputDecoration(
-                          labelText: 'Effort',
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 190,
-                      child: DropdownButtonFormField<ChatPermissionPreset>(
-                        // ignore: deprecated_member_use
-                        value: selectedPermissionPreset,
-                        isExpanded: true,
-                        items: ChatPermissionPreset.values
-                            .map(
-                              (preset) =>
-                                  DropdownMenuItem<ChatPermissionPreset>(
-                                    value: preset,
-                                    child: Text(_permissionPresetLabel(preset)),
-                                  ),
-                            )
-                            .toList(),
-                        onChanged: onPermissionPresetChanged,
-                        decoration: const InputDecoration(
-                          labelText: 'Permissions',
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Tip: include file names and expected output for faster results.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: appState.sendingMessage
-                              ? null
-                              : onNewThreadFromPrompt,
-                          icon: const Icon(Icons.add_circle_outline),
-                          label: const Text('New Thread'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: hasActiveTurn ? onInterrupt : null,
-                          icon: const Icon(Icons.stop_circle_outlined),
-                          label: const Text('Interrupt'),
-                        ),
-                        FilledButton.icon(
-                          onPressed: canSend ? onSend : null,
-                          icon: const Icon(Icons.send_outlined),
-                          label: const Text('Send'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ],
-            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1585,7 +1743,6 @@ class _RightPanel extends StatelessWidget {
     required this.onResolveApproval,
     required this.onToggleRawProtocol,
     required this.onLoadGitDiff,
-    required this.onRestoreGitFile,
     required this.onRespondUserInput,
   });
 
@@ -1601,7 +1758,6 @@ class _RightPanel extends StatelessWidget {
   final void Function(String, ApprovalDecision) onResolveApproval;
   final ValueChanged<bool> onToggleRawProtocol;
   final ValueChanged<String> onLoadGitDiff;
-  final ValueChanged<String> onRestoreGitFile;
   final Future<void> Function(String, Map<String, List<String>>)
   onRespondUserInput;
 
@@ -1650,9 +1806,7 @@ class _RightPanel extends StatelessWidget {
                   _GitTab(
                     snapshot: snapshot,
                     selectedDiffFile: appState.selectedGitDiffFile,
-                    diffPreview: appState.gitDiffPreview,
                     onLoadDiff: onLoadGitDiff,
-                    onRestoreFile: onRestoreGitFile,
                   ),
                   _PolicyTab(
                     readOnly: policyReadOnly,
@@ -1861,16 +2015,12 @@ class _GitTab extends StatelessWidget {
   const _GitTab({
     required this.snapshot,
     required this.selectedDiffFile,
-    required this.diffPreview,
     required this.onLoadDiff,
-    required this.onRestoreFile,
   });
 
   final GitSnapshot? snapshot;
   final String? selectedDiffFile;
-  final String? diffPreview;
   final ValueChanged<String> onLoadDiff;
-  final ValueChanged<String> onRestoreFile;
 
   @override
   Widget build(BuildContext context) {
@@ -1886,6 +2036,9 @@ class _GitTab extends StatelessWidget {
     }
 
     final files = snapshot!.allChanged;
+    final staged = snapshot!.staged.toSet();
+    final unstaged = snapshot!.unstaged.toSet();
+    final untracked = snapshot!.untracked.toSet();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1900,55 +2053,117 @@ class _GitTab extends StatelessWidget {
           ),
         ),
         const Divider(height: 1),
-        SizedBox(
-          height: 180,
-          child: ListView.builder(
-            itemCount: files.length,
-            itemBuilder: (context, index) {
-              final file = files[index];
-              return ListTile(
-                dense: true,
-                selected: selectedDiffFile == file,
-                title: Text(file),
-                trailing: Wrap(
-                  spacing: 6,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.visibility_outlined),
-                      tooltip: 'View diff',
-                      onPressed: () => onLoadDiff(file),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.restore),
-                      tooltip: 'Restore file',
-                      onPressed: () => onRestoreFile(file),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-        const Divider(height: 1),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                border: Border.all(color: Theme.of(context).dividerColor),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  diffPreview ?? 'Select a file to inspect git diff.',
+          child: files.isEmpty
+              ? const Center(child: Text('No changed files'))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+                  itemCount: files.length,
+                  itemBuilder: (context, index) {
+                    final file = files[index];
+                    final isSelected = selectedDiffFile == file;
+                    final status = _gitStatusForFile(
+                      file: file,
+                      staged: staged,
+                      unstaged: unstaged,
+                      untracked: untracked,
+                    );
+                    final scheme = Theme.of(context).colorScheme;
+
+                    return Card(
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      color: isSelected
+                          ? scheme.primaryContainer.withValues(alpha: 0.32)
+                          : null,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => onLoadDiff(file),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.description_outlined,
+                                size: 16,
+                                color: isSelected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  file,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _GitStatusChip(status: status),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            ),
-          ),
         ),
       ],
+    );
+  }
+}
+
+String _gitStatusForFile({
+  required String file,
+  required Set<String> staged,
+  required Set<String> unstaged,
+  required Set<String> untracked,
+}) {
+  if (untracked.contains(file)) {
+    return 'untracked';
+  }
+  if (staged.contains(file) && unstaged.contains(file)) {
+    return 'mixed';
+  }
+  if (staged.contains(file)) {
+    return 'staged';
+  }
+  if (unstaged.contains(file)) {
+    return 'unstaged';
+  }
+  return 'changed';
+}
+
+class _GitStatusChip extends StatelessWidget {
+  const _GitStatusChip({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (status) {
+      'staged' => const Color(0xFF43A047),
+      'unstaged' => const Color(0xFFFFA726),
+      'untracked' => const Color(0xFF29B6F6),
+      'mixed' => const Color(0xFFFF7043),
+      _ => scheme.outline,
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.7)),
+      ),
+      child: Text(
+        status,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 }
