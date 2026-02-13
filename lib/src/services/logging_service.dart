@@ -23,7 +23,8 @@ class LoggingService {
   final List<String> _protocolBuffer = [];
 
   Stream<String> get protocolStream => _protocolStreamController.stream;
-  List<String> get recentProtocolLines => List<String>.unmodifiable(_protocolBuffer);
+  List<String> get recentProtocolLines =>
+      List<String>.unmodifiable(_protocolBuffer);
 
   File get appLogFile => _appLogFile;
   File get codexStderrFile => _codexStderrFile;
@@ -42,7 +43,12 @@ class LoggingService {
     _protocolFile = File(p.join(_baseDir.path, 'protocol.jsonl'));
     _auditFile = File(p.join(_baseDir.path, 'audit.log'));
 
-    for (final file in [_appLogFile, _codexStderrFile, _protocolFile, _auditFile]) {
+    for (final file in [
+      _appLogFile,
+      _codexStderrFile,
+      _protocolFile,
+      _auditFile,
+    ]) {
       if (!file.existsSync()) {
         await file.create(recursive: true);
       }
@@ -52,8 +58,11 @@ class LoggingService {
     if (existingProtocolLines.length > _maxInMemoryProtocolLines) {
       _protocolBuffer
         ..clear()
-        ..addAll(existingProtocolLines
-            .sublist(existingProtocolLines.length - _maxInMemoryProtocolLines));
+        ..addAll(
+          existingProtocolLines.sublist(
+            existingProtocolLines.length - _maxInMemoryProtocolLines,
+          ),
+        );
     } else {
       _protocolBuffer
         ..clear()
@@ -63,7 +72,11 @@ class LoggingService {
 
   Future<void> logApp(String message, {String level = 'INFO'}) async {
     final line = '${DateTime.now().toIso8601String()} [$level] $message';
-    await _appLogFile.writeAsString('$line\n', mode: FileMode.append, flush: true);
+    await _appLogFile.writeAsString(
+      '$line\n',
+      mode: FileMode.append,
+      flush: true,
+    );
   }
 
   Future<void> logError(
@@ -79,15 +92,21 @@ class LoggingService {
     if (stackTrace != null) {
       buffer.write('\n$stackTrace');
     }
-    await _appLogFile.writeAsString('${buffer.toString()}\n',
-        mode: FileMode.append, flush: true);
+    await _appLogFile.writeAsString(
+      '${buffer.toString()}\n',
+      mode: FileMode.append,
+      flush: true,
+    );
   }
 
   Future<void> logCodexStderr(String line, {String? workspaceId}) async {
     final prefix = workspaceId == null ? '' : '[$workspaceId] ';
     final entry = '${DateTime.now().toIso8601String()} $prefix$line';
-    await _codexStderrFile.writeAsString('$entry\n',
-        mode: FileMode.append, flush: true);
+    await _codexStderrFile.writeAsString(
+      '$entry\n',
+      mode: FileMode.append,
+      flush: true,
+    );
   }
 
   Future<void> logProtocol(String line, {String? workspaceId}) async {
@@ -97,29 +116,34 @@ class LoggingService {
       'line': line,
     };
     final encoded = jsonEncode(payload);
-    await _protocolFile.writeAsString('$encoded\n',
-        mode: FileMode.append, flush: true);
+    await _protocolFile.writeAsString(
+      '$encoded\n',
+      mode: FileMode.append,
+      flush: true,
+    );
 
     _protocolBuffer.add(encoded);
     if (_protocolBuffer.length > _maxInMemoryProtocolLines) {
-      _protocolBuffer.removeRange(0, _protocolBuffer.length - _maxInMemoryProtocolLines);
+      _protocolBuffer.removeRange(
+        0,
+        _protocolBuffer.length - _maxInMemoryProtocolLines,
+      );
     }
     _protocolStreamController.add(encoded);
   }
 
   Future<void> logAudit(AuditEntry entry) async {
     final line = jsonEncode(entry.toJson());
-    await _auditFile.writeAsString('$line\n', mode: FileMode.append, flush: true);
+    await _auditFile.writeAsString(
+      '$line\n',
+      mode: FileMode.append,
+      flush: true,
+    );
   }
 
   Future<String> exportDiagnosticsZip(String targetFilePath) async {
     final archive = Archive();
-    final files = [
-      _appLogFile,
-      _codexStderrFile,
-      _protocolFile,
-      _auditFile,
-    ];
+    final files = [_appLogFile, _codexStderrFile, _protocolFile, _auditFile];
 
     for (final file in files) {
       if (!file.existsSync()) {
@@ -148,12 +172,18 @@ class LoggingService {
 String redactSensitiveContent(String input) {
   var output = input;
 
+  // ignore: deprecated_member_use
   final tokenPattern = RegExp(r'(sk-[A-Za-z0-9]{16,})');
-  output = output.replaceAllMapped(tokenPattern, (_) => '<redacted-openai-token>');
+  output = output.replaceAllMapped(
+    tokenPattern,
+    (_) => '<redacted-openai-token>',
+  );
 
+  // ignore: deprecated_member_use
   final bearerPattern = RegExp(r'Bearer\s+[A-Za-z0-9._\-]+');
   output = output.replaceAllMapped(bearerPattern, (_) => 'Bearer <redacted>');
 
+  // ignore: deprecated_member_use
   final apiKeyPattern = RegExp(
     r'("?(?:api[_-]?key|token|secret)"?\s*[:=]\s*")([^"]+)(")',
     caseSensitive: false,

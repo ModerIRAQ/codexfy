@@ -55,8 +55,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _syncPolicyEditor(appState);
 
     final selectedWorkspace = appState.selectedWorkspace;
+    final selectedWorkspaceId = appState.selectedWorkspaceId;
     final selectedThreadId = appState.selectedThreadId;
     final timelineEvents = _filteredTimeline(appState);
+    final modelOptions = _modelOptionsFor(
+      appState.settings.model,
+      selectedWorkspaceId == null
+          ? null
+          : appState.modelsByWorkspace[selectedWorkspaceId],
+    );
     final selectedTimelineKey =
         appState.selectedWorkspaceId != null && selectedThreadId != null
         ? '${appState.selectedWorkspaceId}::$selectedThreadId'
@@ -158,6 +165,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 appState.selectedWorkspaceId != null,
                             onChangeFilter: controller.setTimelineFilter,
                             onSearchChanged: controller.setTimelineSearch,
+                            planModeEnabled: appState.settings.planMode,
+                            onPlanModeChanged: controller.setPlanMode,
+                            modelOptions: modelOptions,
+                            selectedModel: appState.settings.model,
+                            onModelChanged: (value) {
+                              if (value == null) {
+                                return;
+                              }
+                              controller.setChatModel(value);
+                            },
+                            selectedEffort: appState.settings.reasoningEffort,
+                            onEffortChanged: (value) {
+                              if (value == null) {
+                                return;
+                              }
+                              controller.setReasoningEffort(value);
+                            },
+                            selectedPermissionPreset:
+                                appState.settings.permissionPreset,
+                            onPermissionPresetChanged: (value) {
+                              if (value == null) {
+                                return;
+                              }
+                              controller.setPermissionPreset(value);
+                            },
                             hasActiveTurn: hasActiveTurn,
                             onInterrupt: controller.interruptTurn,
                             onSend: () async {
@@ -316,6 +348,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _policyCommandsController,
       policy.allowedCommands.join(', '),
     );
+  }
+
+  List<String> _modelOptionsFor(
+    String selectedModel,
+    List<String>? workspaceModels,
+  ) {
+    final options = <String>[...?workspaceModels, selectedModel];
+    final unique = <String>[];
+    final seen = <String>{};
+    for (final option in options) {
+      final trimmed = option.trim();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      if (seen.add(trimmed)) {
+        unique.add(trimmed);
+      }
+    }
+    return unique;
   }
 }
 
@@ -1006,6 +1057,15 @@ class _TimelinePanel extends StatelessWidget {
     required this.messageController,
     required this.searchController,
     required this.canSend,
+    required this.planModeEnabled,
+    required this.onPlanModeChanged,
+    required this.modelOptions,
+    required this.selectedModel,
+    required this.onModelChanged,
+    required this.selectedEffort,
+    required this.onEffortChanged,
+    required this.selectedPermissionPreset,
+    required this.onPermissionPresetChanged,
     required this.hasActiveTurn,
     required this.onChangeFilter,
     required this.onSearchChanged,
@@ -1020,6 +1080,15 @@ class _TimelinePanel extends StatelessWidget {
   final TextEditingController messageController;
   final TextEditingController searchController;
   final bool canSend;
+  final bool planModeEnabled;
+  final ValueChanged<bool> onPlanModeChanged;
+  final List<String> modelOptions;
+  final String selectedModel;
+  final ValueChanged<String?> onModelChanged;
+  final ChatReasoningEffort selectedEffort;
+  final ValueChanged<ChatReasoningEffort?> onEffortChanged;
+  final ChatPermissionPreset selectedPermissionPreset;
+  final ValueChanged<ChatPermissionPreset?> onPermissionPresetChanged;
   final bool hasActiveTurn;
   final ValueChanged<TimelineEventType?> onChangeFilter;
   final ValueChanged<String> onSearchChanged;
@@ -1080,41 +1149,58 @@ class _TimelinePanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<TimelineEventType?>(
-                  key: ValueKey(appState.settings.selectedFilter),
-                  initialValue: appState.settings.selectedFilter,
-                  items: [
-                    const DropdownMenuItem<TimelineEventType?>(
-                      value: null,
-                      child: Text('All events'),
-                    ),
-                    ...TimelineEventType.values.map(
-                      (type) => DropdownMenuItem<TimelineEventType?>(
-                        value: type,
-                        child: Text(type.name),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compactFilters = constraints.maxWidth < 720;
+              final filterField = DropdownButtonFormField<TimelineEventType?>(
+                key: ValueKey(appState.settings.selectedFilter),
+                // ignore: deprecated_member_use
+                value: appState.settings.selectedFilter,
+                isExpanded: true,
+                items: [
+                  const DropdownMenuItem<TimelineEventType?>(
+                    value: null,
+                    child: Text('All events'),
+                  ),
+                  ...TimelineEventType.values.map(
+                    (type) => DropdownMenuItem<TimelineEventType?>(
+                      value: type,
+                      child: Text(
+                        _eventTypeLabel(type),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ],
-                  onChanged: onChangeFilter,
-                  decoration: const InputDecoration(labelText: 'Filter'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: searchController,
-                  onChanged: onSearchChanged,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Search messages and events',
                   ),
+                ],
+                onChanged: onChangeFilter,
+                decoration: const InputDecoration(labelText: 'Filter'),
+              );
+              final searchField = TextField(
+                controller: searchController,
+                onChanged: onSearchChanged,
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Search messages and events',
                 ),
-              ),
-            ],
+              );
+              if (compactFilters) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    filterField,
+                    const SizedBox(height: 10),
+                    searchField,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: filterField),
+                  const SizedBox(width: 10),
+                  Expanded(flex: 2, child: searchField),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -1183,6 +1269,92 @@ class _TimelinePanel extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilterChip(
+                      selected: planModeEnabled,
+                      showCheckmark: false,
+                      avatar: const Icon(Icons.rule_folder_outlined, size: 16),
+                      label: Text(
+                        planModeEnabled ? 'Plan Mode: On' : 'Plan Mode: Off',
+                      ),
+                      onSelected: onPlanModeChanged,
+                    ),
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        // ignore: deprecated_member_use
+                        value: modelOptions.contains(selectedModel)
+                            ? selectedModel
+                            : modelOptions.first,
+                        isExpanded: true,
+                        items: modelOptions
+                            .map(
+                              (model) => DropdownMenuItem<String>(
+                                value: model,
+                                child: Text(
+                                  model,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: onModelChanged,
+                        decoration: const InputDecoration(
+                          labelText: 'Model',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 160,
+                      child: DropdownButtonFormField<ChatReasoningEffort>(
+                        // ignore: deprecated_member_use
+                        value: selectedEffort,
+                        isExpanded: true,
+                        items: ChatReasoningEffort.values
+                            .map(
+                              (effort) => DropdownMenuItem<ChatReasoningEffort>(
+                                value: effort,
+                                child: Text(_effortLabel(effort)),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: onEffortChanged,
+                        decoration: const InputDecoration(
+                          labelText: 'Effort',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 190,
+                      child: DropdownButtonFormField<ChatPermissionPreset>(
+                        // ignore: deprecated_member_use
+                        value: selectedPermissionPreset,
+                        isExpanded: true,
+                        items: ChatPermissionPreset.values
+                            .map(
+                              (preset) =>
+                                  DropdownMenuItem<ChatPermissionPreset>(
+                                    value: preset,
+                                    child: Text(_permissionPresetLabel(preset)),
+                                  ),
+                            )
+                            .toList(),
+                        onChanged: onPermissionPresetChanged,
+                        decoration: const InputDecoration(
+                          labelText: 'Permissions',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -2141,7 +2313,27 @@ class _StatusBanner extends StatelessWidget {
   }
 }
 
+String _effortLabel(ChatReasoningEffort effort) {
+  return switch (effort) {
+    ChatReasoningEffort.none => 'none',
+    ChatReasoningEffort.minimal => 'minimal',
+    ChatReasoningEffort.low => 'low',
+    ChatReasoningEffort.medium => 'medium',
+    ChatReasoningEffort.high => 'high',
+    ChatReasoningEffort.xhigh => 'xhigh',
+  };
+}
+
+String _permissionPresetLabel(ChatPermissionPreset preset) {
+  return switch (preset) {
+    ChatPermissionPreset.readOnly => 'Read only',
+    ChatPermissionPreset.onRequest => 'On request',
+    ChatPermissionPreset.fullAccess => 'Full access',
+  };
+}
+
 String _workspaceLabel(String path) {
+  // ignore: deprecated_member_use
   final parts = path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
   if (parts.isEmpty) {
     return path;

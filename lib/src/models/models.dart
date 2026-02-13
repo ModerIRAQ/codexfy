@@ -20,6 +20,10 @@ enum ApprovalDecision { pending, allowOnce, allowAlways, denied }
 
 enum DependencyState { ok, missing, unknown }
 
+enum ChatPermissionPreset { readOnly, onRequest, fullAccess }
+
+enum ChatReasoningEffort { none, minimal, low, medium, high, xhigh }
+
 class DependencyCheck {
   const DependencyCheck({
     required this.name,
@@ -96,7 +100,8 @@ class DependencyReport {
       git: DependencyCheck.fromJson(
         Map<String, dynamic>.from(json['git'] as Map? ?? {}),
       ),
-      checkedAt: DateTime.tryParse(json['checkedAt']?.toString() ?? '') ??
+      checkedAt:
+          DateTime.tryParse(json['checkedAt']?.toString() ?? '') ??
           DateTime.now(),
     );
   }
@@ -179,11 +184,12 @@ class Workspace {
     return Workspace(
       id: json['id']?.toString() ?? '',
       path: json['path']?.toString() ?? '',
-      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
           DateTime.now(),
       lastActivityAt:
           DateTime.tryParse(json['lastActivityAt']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       gitBranch: json['gitBranch']?.toString(),
       gitDirty: json['gitDirty'] == true,
       gitRoot: json['gitRoot']?.toString(),
@@ -244,7 +250,7 @@ class ThreadSummary {
       ),
       updatedAt:
           DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       preview: json['preview']?.toString(),
     );
   }
@@ -318,7 +324,7 @@ class TimelineEvent {
       ),
       timestamp:
           DateTime.tryParse(json['timestamp']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       message: json['message']?.toString() ?? '',
       rawJson: json['rawJson']?.toString(),
       metadata: Map<String, dynamic>.from(json['metadata'] as Map? ?? {}),
@@ -420,7 +426,7 @@ class ProposedChange {
       proposedContent: json['proposedContent']?.toString() ?? '',
       createdAt:
           DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       status: ChangeStatus.values.firstWhere(
         (value) => value.name == json['status'],
         orElse: () => ChangeStatus.proposed,
@@ -507,7 +513,7 @@ class ApprovalRequest {
       reason: json['reason']?.toString() ?? '',
       createdAt:
           DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       status: ApprovalDecision.values.firstWhere(
         (value) => value.name == json['status'],
         orElse: () => ApprovalDecision.pending,
@@ -567,7 +573,9 @@ class UserInputQuestion {
   factory UserInputQuestion.fromJson(Map<String, dynamic> json) {
     final optionsRaw = (json['options'] as List? ?? const [])
         .whereType<Map>()
-        .map((entry) => UserInputOption.fromJson(Map<String, dynamic>.from(entry)))
+        .map(
+          (entry) => UserInputOption.fromJson(Map<String, dynamic>.from(entry)),
+        )
         .toList();
     return UserInputQuestion(
       id: json['id']?.toString() ?? '',
@@ -621,7 +629,8 @@ class UserInputRequest {
     final questionsRaw = (json['questions'] as List? ?? const [])
         .whereType<Map>()
         .map(
-          (entry) => UserInputQuestion.fromJson(Map<String, dynamic>.from(entry)),
+          (entry) =>
+              UserInputQuestion.fromJson(Map<String, dynamic>.from(entry)),
         )
         .toList();
     return UserInputRequest(
@@ -635,7 +644,7 @@ class UserInputRequest {
       questions: questionsRaw,
       createdAt:
           DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
     );
   }
 }
@@ -706,8 +715,9 @@ class WorkspacePolicy {
     return WorkspacePolicy(
       workspaceId: json['workspaceId']?.toString() ?? '',
       readOnlyMode: json['readOnlyMode'] == true,
-      allowedPaths:
-          (json['allowedPaths'] as List? ?? []).map((e) => e.toString()).toList(),
+      allowedPaths: (json['allowedPaths'] as List? ?? [])
+          .map((e) => e.toString())
+          .toList(),
       allowedCommands: (json['allowedCommands'] as List? ?? [])
           .map((e) => e.toString())
           .toList(),
@@ -743,7 +753,8 @@ class GitSnapshot {
   final List<String> untracked;
   final String? error;
 
-  bool get isDirty => staged.isNotEmpty || unstaged.isNotEmpty || untracked.isNotEmpty;
+  bool get isDirty =>
+      staged.isNotEmpty || unstaged.isNotEmpty || untracked.isNotEmpty;
 
   GitSnapshot copyWith({
     String? workspaceId,
@@ -772,7 +783,8 @@ class GitSnapshot {
     );
   }
 
-  List<String> get allChanged => {...staged, ...unstaged, ...untracked}.toList();
+  List<String> get allChanged =>
+      {...staged, ...unstaged, ...untracked}.toList();
 
   Map<String, dynamic> toJson() {
     return {
@@ -792,15 +804,18 @@ class GitSnapshot {
     return GitSnapshot(
       workspaceId: json['workspaceId']?.toString() ?? '',
       checkedAt:
-          DateTime.tryParse(json['checkedAt']?.toString() ?? '') ?? DateTime.now(),
+          DateTime.tryParse(json['checkedAt']?.toString() ?? '') ??
+          DateTime.now(),
       branch: json['branch']?.toString(),
       gitRoot: json['gitRoot']?.toString(),
       isRepo: json['isRepo'] == true,
       staged: (json['staged'] as List? ?? []).map((e) => e.toString()).toList(),
-      unstaged:
-          (json['unstaged'] as List? ?? []).map((e) => e.toString()).toList(),
-      untracked:
-          (json['untracked'] as List? ?? []).map((e) => e.toString()).toList(),
+      unstaged: (json['unstaged'] as List? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      untracked: (json['untracked'] as List? ?? [])
+          .map((e) => e.toString())
+          .toList(),
       error: json['error']?.toString(),
     );
   }
@@ -840,7 +855,8 @@ class AuditEntry {
       id: json['id']?.toString() ?? '',
       workspaceId: json['workspaceId']?.toString() ?? '',
       timestamp:
-          DateTime.tryParse(json['timestamp']?.toString() ?? '') ?? DateTime.now(),
+          DateTime.tryParse(json['timestamp']?.toString() ?? '') ??
+          DateTime.now(),
       action: json['action']?.toString() ?? '',
       details: json['details']?.toString() ?? '',
     );
@@ -853,18 +869,30 @@ class AppSettings {
     this.showRawProtocol = false,
     this.timelineSearch = '',
     this.selectedFilter,
+    this.planMode = false,
+    this.model = 'gpt-5.3-codex',
+    this.reasoningEffort = ChatReasoningEffort.xhigh,
+    this.permissionPreset = ChatPermissionPreset.onRequest,
   });
 
   final String? codexExecutablePath;
   final bool showRawProtocol;
   final String timelineSearch;
   final TimelineEventType? selectedFilter;
+  final bool planMode;
+  final String model;
+  final ChatReasoningEffort reasoningEffort;
+  final ChatPermissionPreset permissionPreset;
 
   AppSettings copyWith({
     String? codexExecutablePath,
     bool? showRawProtocol,
     String? timelineSearch,
     TimelineEventType? selectedFilter,
+    bool? planMode,
+    String? model,
+    ChatReasoningEffort? reasoningEffort,
+    ChatPermissionPreset? permissionPreset,
     bool clearCodexExecutablePath = false,
     bool clearSelectedFilter = false,
   }) {
@@ -877,6 +905,10 @@ class AppSettings {
       selectedFilter: clearSelectedFilter
           ? null
           : (selectedFilter ?? this.selectedFilter),
+      planMode: planMode ?? this.planMode,
+      model: model ?? this.model,
+      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
+      permissionPreset: permissionPreset ?? this.permissionPreset,
     );
   }
 
@@ -886,6 +918,10 @@ class AppSettings {
       'showRawProtocol': showRawProtocol,
       'timelineSearch': timelineSearch,
       'selectedFilter': selectedFilter?.name,
+      'planMode': planMode,
+      'model': model,
+      'reasoningEffort': reasoningEffort.name,
+      'permissionPreset': permissionPreset.name,
     };
   }
 
@@ -900,11 +936,28 @@ class AppSettings {
         }
       }
     }
+    final reasoningEffortName = json['reasoningEffort']?.toString();
+    final reasoningEffort = ChatReasoningEffort.values.firstWhere(
+      (value) => value.name == reasoningEffortName,
+      orElse: () => ChatReasoningEffort.xhigh,
+    );
+    final permissionPresetName = json['permissionPreset']?.toString();
+    final permissionPreset = ChatPermissionPreset.values.firstWhere(
+      (value) => value.name == permissionPresetName,
+      orElse: () => ChatPermissionPreset.onRequest,
+    );
+
     return AppSettings(
       codexExecutablePath: json['codexExecutablePath']?.toString(),
       showRawProtocol: json['showRawProtocol'] == true,
       timelineSearch: json['timelineSearch']?.toString() ?? '',
       selectedFilter: selectedFilter,
+      planMode: json['planMode'] == true,
+      model: json['model']?.toString().trim().isNotEmpty == true
+          ? json['model'].toString()
+          : 'gpt-5.3-codex',
+      reasoningEffort: reasoningEffort,
+      permissionPreset: permissionPreset,
     );
   }
 }

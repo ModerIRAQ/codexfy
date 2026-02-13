@@ -50,6 +50,7 @@ class AppState {
     required this.userInputRequests,
     required this.policiesByWorkspace,
     required this.gitSnapshotsByWorkspace,
+    required this.modelsByWorkspace,
     required this.settings,
     required this.rawProtocolLines,
     required this.codexStatusByWorkspace,
@@ -79,6 +80,7 @@ class AppState {
   final List<UserInputRequest> userInputRequests;
   final Map<String, WorkspacePolicy> policiesByWorkspace;
   final Map<String, GitSnapshot> gitSnapshotsByWorkspace;
+  final Map<String, List<String>> modelsByWorkspace;
   final AppSettings settings;
   final List<String> rawProtocolLines;
   final Map<String, CodexSessionStatus> codexStatusByWorkspace;
@@ -186,6 +188,7 @@ class AppState {
     List<UserInputRequest>? userInputRequests,
     Map<String, WorkspacePolicy>? policiesByWorkspace,
     Map<String, GitSnapshot>? gitSnapshotsByWorkspace,
+    Map<String, List<String>>? modelsByWorkspace,
     AppSettings? settings,
     List<String>? rawProtocolLines,
     Map<String, CodexSessionStatus>? codexStatusByWorkspace,
@@ -225,6 +228,7 @@ class AppState {
       policiesByWorkspace: policiesByWorkspace ?? this.policiesByWorkspace,
       gitSnapshotsByWorkspace:
           gitSnapshotsByWorkspace ?? this.gitSnapshotsByWorkspace,
+      modelsByWorkspace: modelsByWorkspace ?? this.modelsByWorkspace,
       settings: settings ?? this.settings,
       rawProtocolLines: rawProtocolLines ?? this.rawProtocolLines,
       codexStatusByWorkspace:
@@ -264,6 +268,7 @@ class AppState {
       userInputRequests: const [],
       policiesByWorkspace: const {},
       gitSnapshotsByWorkspace: const {},
+      modelsByWorkspace: const {},
       settings: const AppSettings(),
       rawProtocolLines: const [],
       codexStatusByWorkspace: const {},
@@ -377,6 +382,7 @@ class AppController extends StateNotifier<AppState> {
         await _ensurePolicy(workspace.id);
         await _startSessionFor(workspace);
         await refreshGit(workspace.id);
+        await loadAvailableModels(workspace.id);
       }
 
       if (state.selectedWorkspaceId != null) {
@@ -449,6 +455,7 @@ class AppController extends StateNotifier<AppState> {
     await _ensurePolicy(workspace.id);
     await _startSessionFor(workspace);
     await refreshGit(workspace.id);
+    await loadAvailableModels(workspace.id);
     await loadThreads(workspace.id);
   }
 
@@ -485,6 +492,9 @@ class AppController extends StateNotifier<AppState> {
 
     final gitSnapshots = Map<String, GitSnapshot>.from(
       state.gitSnapshotsByWorkspace,
+    )..remove(workspaceId);
+    final modelsByWorkspace = Map<String, List<String>>.from(
+      state.modelsByWorkspace,
     )..remove(workspaceId);
 
     final approvals = state.approvals
@@ -525,6 +535,7 @@ class AppController extends StateNotifier<AppState> {
       timelineByThread: timelineByThread,
       policiesByWorkspace: policies,
       gitSnapshotsByWorkspace: gitSnapshots,
+      modelsByWorkspace: modelsByWorkspace,
       approvals: approvals,
       userInputRequests: userInputRequests,
       proposedChanges: changes,
@@ -561,6 +572,7 @@ class AppController extends StateNotifier<AppState> {
     if (workspace != null) {
       await _startSessionFor(workspace);
       await refreshGit(workspace.id);
+      await loadAvailableModels(workspace.id);
     }
 
     await loadThreads(workspaceId);
@@ -648,6 +660,51 @@ class AppController extends StateNotifier<AppState> {
     } catch (error, stackTrace) {
       await _logging.logError(
         'archived thread/list failed for workspace $workspaceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> loadAvailableModels(String workspaceId) async {
+    try {
+      final response = await _supervisor.sendRequest(
+        workspaceId: workspaceId,
+        method: 'model/list',
+        params: const {},
+      );
+      final result = Map<String, dynamic>.from(
+        response['result'] as Map? ?? const {},
+      );
+      final data = (result['data'] as List? ?? const [])
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList();
+      final parsed = data
+          .map(
+            (entry) =>
+                entry['model']?.toString().trim() ??
+                entry['id']?.toString().trim() ??
+                '',
+          )
+          .where((model) => model.isNotEmpty)
+          .toList();
+      if (parsed.isEmpty) {
+        return;
+      }
+      final unique = <String>[];
+      final seen = <String>{};
+      for (final model in parsed) {
+        if (seen.add(model)) {
+          unique.add(model);
+        }
+      }
+      final updated = Map<String, List<String>>.from(state.modelsByWorkspace)
+        ..[workspaceId] = unique;
+      state = state.copyWith(modelsByWorkspace: updated);
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'model/list failed for workspace $workspaceId',
         error: error,
         stackTrace: stackTrace,
       );
@@ -927,17 +984,43 @@ class AppController extends StateNotifier<AppState> {
     );
     _appendTimelineEvent(userEvent);
     state = state.copyWith(sendingMessage: true, clearLastError: true);
+    final chatSettings = state.settings;
+    final approvalPolicy = _approvalPolicyForPreset(
+      chatSettings.permissionPreset,
+    );
+    final sandboxPolicy = _sandboxPolicyForPreset(
+      chatSettings.permissionPreset,
+    );
+    final effort = _reasoningEffortWireValue(chatSettings.reasoningEffort);
+    final collaborationMode = chatSettings.planMode
+        ? <String, dynamic>{
+            'mode': 'plan',
+            'settings': {
+              'model': chatSettings.model,
+              'reasoning_effort': effort,
+              'developer_instructions': null,
+            },
+          }
+        : null;
+    final turnStartParams = <String, dynamic>{
+      'threadId': targetThreadId,
+      'input': [
+        {'type': 'text', 'text': text},
+      ],
+      'model': chatSettings.model,
+      'effort': effort,
+      'approvalPolicy': approvalPolicy,
+      'sandboxPolicy': sandboxPolicy,
+    };
+    if (collaborationMode != null) {
+      turnStartParams['collaborationMode'] = collaborationMode;
+    }
 
     try {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
         method: 'turn/start',
-        params: {
-          'threadId': targetThreadId,
-          'input': [
-            {'type': 'text', 'text': text},
-          ],
-        },
+        params: turnStartParams,
       );
 
       final result = Map<String, dynamic>.from(
@@ -1457,6 +1540,34 @@ class AppController extends StateNotifier<AppState> {
     await _persistSettings();
   }
 
+  Future<void> setPlanMode(bool enabled) async {
+    final settings = state.settings.copyWith(planMode: enabled);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> setChatModel(String value) async {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    final settings = state.settings.copyWith(model: trimmed);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> setReasoningEffort(ChatReasoningEffort effort) async {
+    final settings = state.settings.copyWith(reasoningEffort: effort);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
+  Future<void> setPermissionPreset(ChatPermissionPreset preset) async {
+    final settings = state.settings.copyWith(permissionPreset: preset);
+    state = state.copyWith(settings: settings);
+    await _persistSettings();
+  }
+
   Future<void> saveSecret(String token) async {
     final text = token.trim();
     if (text.isEmpty) {
@@ -1607,7 +1718,7 @@ class AppController extends StateNotifier<AppState> {
             ?.path;
         final threads = _parseThreadListEntries(
           threadsRaw,
-            workspacePath: workspacePath,
+          workspacePath: workspacePath,
         ).toList();
         final archived = params['archived'] == true;
         if (archived) {
@@ -1771,15 +1882,17 @@ class AppController extends StateNotifier<AppState> {
           final options = (question['options'] as List? ?? const [])
               .whereType<Map>()
               .map(
-                (rawOption) =>
-                    UserInputOption.fromJson(Map<String, dynamic>.from(rawOption)),
+                (rawOption) => UserInputOption.fromJson(
+                  Map<String, dynamic>.from(rawOption),
+                ),
               )
               .toList();
           return UserInputQuestion(
             id: question['id']?.toString() ?? _uuid.v4(),
             header: question['header']?.toString() ?? 'Input',
             question: question['question']?.toString() ?? 'Provide input',
-            isOther: question['isOther'] == true || question['is_other'] == true,
+            isOther:
+                question['isOther'] == true || question['is_other'] == true,
             isSecret:
                 question['isSecret'] == true || question['is_secret'] == true,
             options: options,
@@ -1792,13 +1905,9 @@ class AppController extends StateNotifier<AppState> {
       workspaceId: workspaceId,
       threadId: threadId,
       turnId:
-          params['turnId']?.toString() ??
-          params['turn_id']?.toString() ??
-          '',
+          params['turnId']?.toString() ?? params['turn_id']?.toString() ?? '',
       itemId:
-          params['itemId']?.toString() ??
-          params['item_id']?.toString() ??
-          '',
+          params['itemId']?.toString() ?? params['item_id']?.toString() ?? '',
       requestId: requestId.toString(),
       requestIdIsNumeric: requestId is num,
       questions: questions,
@@ -1814,7 +1923,8 @@ class AppController extends StateNotifier<AppState> {
           threadId: threadId,
           type: TimelineEventType.approval,
           timestamp: DateTime.now(),
-          message: 'Tool requested user input (${questions.length} question(s)).',
+          message:
+              'Tool requested user input (${questions.length} question(s)).',
           metadata: {'requestId': request.requestId, 'itemId': request.itemId},
         ),
       ),
@@ -1862,15 +1972,12 @@ class AppController extends StateNotifier<AppState> {
               const <String>[]);
     final command = params['command']?.toString().trim();
     final target =
-        (isCommand
-                ? command
-                : params['path']?.toString().trim()) ??
+        (isCommand ? command : params['path']?.toString().trim()) ??
         (knownFilePaths.isNotEmpty ? knownFilePaths.join(', ') : null) ??
         params['grantRoot']?.toString().trim() ??
         params['grant_root']?.toString().trim() ??
         itemId;
-    final reason =
-        params['reason']?.toString().trim().isNotEmpty == true
+    final reason = params['reason']?.toString().trim().isNotEmpty == true
         ? params['reason']!.toString().trim()
         : 'Server requested approval.';
 
@@ -2436,6 +2543,7 @@ class AppController extends StateNotifier<AppState> {
     await backupRoot.create(recursive: true);
 
     final timestamp = DateTime.now().millisecondsSinceEpoch;
+    // ignore: deprecated_member_use
     final sanitizedPath = filePath.replaceAll(RegExp(r'[\\/:]'), '__');
     final backupFile = File(
       p.join(backupRoot.path, '${timestamp}_$sanitizedPath.bak'),
@@ -2683,3 +2791,36 @@ extension<T> on Iterable<T> {
 
 String _timelineKey(String workspaceId, String threadId) =>
     '$workspaceId::$threadId';
+
+String _approvalPolicyForPreset(ChatPermissionPreset preset) {
+  return switch (preset) {
+    ChatPermissionPreset.readOnly => 'on-request',
+    ChatPermissionPreset.onRequest => 'on-request',
+    ChatPermissionPreset.fullAccess => 'never',
+  };
+}
+
+Map<String, dynamic> _sandboxPolicyForPreset(ChatPermissionPreset preset) {
+  return switch (preset) {
+    ChatPermissionPreset.readOnly => {'type': 'readOnly'},
+    ChatPermissionPreset.onRequest => {
+      'type': 'workspaceWrite',
+      'writableRoots': <String>[],
+      'networkAccess': false,
+      'excludeTmpdirEnvVar': false,
+      'excludeSlashTmp': false,
+    },
+    ChatPermissionPreset.fullAccess => {'type': 'dangerFullAccess'},
+  };
+}
+
+String? _reasoningEffortWireValue(ChatReasoningEffort effort) {
+  return switch (effort) {
+    ChatReasoningEffort.none => 'none',
+    ChatReasoningEffort.minimal => 'minimal',
+    ChatReasoningEffort.low => 'low',
+    ChatReasoningEffort.medium => 'medium',
+    ChatReasoningEffort.high => 'high',
+    ChatReasoningEffort.xhigh => 'xhigh',
+  };
+}
