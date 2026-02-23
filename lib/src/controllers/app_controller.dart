@@ -284,6 +284,10 @@ class AppState {
 }
 
 class AppController extends StateNotifier<AppState> {
+  static const int _maxTimelineEventsPerThread = 400;
+  static const Duration _timelinePersistDebounce = Duration(milliseconds: 600);
+  static const Duration _workspacePersistDebounce = Duration(seconds: 2);
+
   AppController({
     required PersistenceService persistence,
     required LoggingService logging,
@@ -311,10 +315,17 @@ class AppController extends StateNotifier<AppState> {
   final Map<String, Completer<ApprovalDecision>> _approvalCompleters = {};
   final Map<String, String> _latestBackupByFile = {};
   final Map<String, List<String>> _fileChangePathsByItem = {};
+  final Set<String> _unknownMethodsLogged = <String>{};
 
   StreamSubscription<CodexServerEvent>? _eventSubscription;
   StreamSubscription<CodexSessionStatus>? _statusSubscription;
   StreamSubscription<String>? _protocolSubscription;
+  final List<String> _protocolBuffer = [];
+  Timer? _protocolFlushTimer;
+  Timer? _timelinePersistTimer;
+  Timer? _workspacePersistTimer;
+  bool _timelinePersistPending = false;
+  bool _workspacePersistPending = false;
 
   Future<void> initialize() async {
     try {
@@ -369,25 +380,32 @@ class AppController extends StateNotifier<AppState> {
         state = state.copyWith(codexStatusByWorkspace: updated);
       });
       _protocolSubscription = _logging.protocolStream.listen((line) {
-        final lines = [...state.rawProtocolLines, line];
-        if (lines.length > 1200) {
-          lines.removeRange(0, lines.length - 1200);
-        }
-        state = state.copyWith(rawProtocolLines: lines);
+        _protocolBuffer.add(line);
+        _protocolFlushTimer ??= Timer(const Duration(milliseconds: 500), () {
+          _protocolFlushTimer = null;
+          if (_protocolBuffer.isEmpty) return;
+          final lines = [...state.rawProtocolLines, ..._protocolBuffer];
+          _protocolBuffer.clear();
+          if (lines.length > 1200) {
+            lines.removeRange(0, lines.length - 1200);
+          }
+          state = state.copyWith(rawProtocolLines: lines);
+        });
       });
 
-      await runDoctor();
+      unawaited(runDoctor());
 
       for (final workspace in state.workspaces) {
         await _ensurePolicy(workspace.id);
-        await _startSessionFor(workspace);
-        await refreshGit(workspace.id);
-        await loadAvailableModels(workspace.id);
       }
 
-      if (state.selectedWorkspaceId != null) {
-        await selectWorkspace(state.selectedWorkspaceId!);
+      final selectedWorkspace = state.selectedWorkspace;
+      if (selectedWorkspace != null) {
+        await _hydrateWorkspace(selectedWorkspace, loadThreadList: true);
       }
+      unawaited(
+        _warmUpRemainingWorkspaces(skipWorkspaceId: selectedWorkspace?.id),
+      );
     } catch (error, stackTrace) {
       await _logging.logError(
         'App initialization failed.',
@@ -428,6 +446,13 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> addWorkspace(String workspacePath) async {
     final normalized = p.normalize(workspacePath);
+    final exists = await Directory(normalized).exists();
+    if (!exists) {
+      state = state.copyWith(
+        lastError: 'Workspace path not found: $normalized',
+      );
+      return;
+    }
     if (state.workspaces.any((workspace) => workspace.path == normalized)) {
       state = state.copyWith(
         statusMessage: 'Workspace already exists: $normalized',
@@ -453,10 +478,7 @@ class AppController extends StateNotifier<AppState> {
 
     await _persistWorkspaces();
     await _ensurePolicy(workspace.id);
-    await _startSessionFor(workspace);
-    await refreshGit(workspace.id);
-    await loadAvailableModels(workspace.id);
-    await loadThreads(workspace.id);
+    await _hydrateWorkspace(workspace, loadThreadList: true);
   }
 
   Future<void> removeWorkspace(String workspaceId) async {
@@ -569,13 +591,19 @@ class AppController extends StateNotifier<AppState> {
     );
 
     final workspace = state.selectedWorkspace;
-    if (workspace != null) {
-      await _startSessionFor(workspace);
-      await refreshGit(workspace.id);
-      await loadAvailableModels(workspace.id);
+    if (workspace == null) {
+      return;
     }
-
-    await loadThreads(workspaceId);
+    try {
+      await _hydrateWorkspace(workspace, loadThreadList: true);
+    } catch (error, stackTrace) {
+      await _logging.logError(
+        'Failed to select workspace $workspaceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(lastError: error.toString());
+    }
   }
 
   Future<void> loadThreads(String workspaceId) async {
@@ -583,6 +611,13 @@ class AppController extends StateNotifier<AppState> {
         .where((candidate) => candidate.id == workspaceId)
         .firstOrNull;
     if (workspace == null) {
+      return;
+    }
+    if (!await Directory(workspace.path).exists()) {
+      await _markWorkspaceUnavailable(
+        workspaceId,
+        'Workspace path not found: ${workspace.path}',
+      );
       return;
     }
 
@@ -618,7 +653,7 @@ class AppController extends StateNotifier<AppState> {
       await _persistThreads();
 
       if (selectedThread != null) {
-        await resumeThread(selectedThread);
+        await resumeThread(selectedThread, workspaceId: workspaceId);
       }
 
       await loadArchivedThreads(workspaceId);
@@ -637,6 +672,9 @@ class AppController extends StateNotifier<AppState> {
         .where((candidate) => candidate.id == workspaceId)
         .firstOrNull;
     if (workspace == null) {
+      return;
+    }
+    if (!await Directory(workspace.path).exists()) {
       return;
     }
 
@@ -667,6 +705,15 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> loadAvailableModels(String workspaceId) async {
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == workspaceId)
+        .firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+    if (!await Directory(workspace.path).exists()) {
+      return;
+    }
     try {
       final response = await _supervisor.sendRequest(
         workspaceId: workspaceId,
@@ -847,32 +894,54 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  Future<void> resumeThread(String threadId) async {
-    final workspaceId = state.selectedWorkspaceId;
-    if (workspaceId == null) {
+  Future<void> resumeThread(String threadId, {String? workspaceId}) async {
+    final resolvedWorkspaceId = workspaceId ?? state.selectedWorkspaceId;
+    final shouldSelectThread = resolvedWorkspaceId == state.selectedWorkspaceId;
+    if (resolvedWorkspaceId == null) {
+      return;
+    }
+    final workspace = state.workspaces
+        .where((candidate) => candidate.id == resolvedWorkspaceId)
+        .firstOrNull;
+    if (workspace == null) {
+      return;
+    }
+    if (!await Directory(workspace.path).exists()) {
+      await _markWorkspaceUnavailable(
+        resolvedWorkspaceId,
+        'Workspace path not found: ${workspace.path}',
+      );
       return;
     }
 
-    state = state.copyWith(selectedThreadId: threadId, clearLastError: true);
+    state = state.copyWith(clearLastError: true);
+    if (shouldSelectThread) {
+      state = state.copyWith(selectedThreadId: threadId);
+    }
 
     try {
       final response = await _supervisor.sendRequest(
-        workspaceId: workspaceId,
+        workspaceId: resolvedWorkspaceId,
         method: 'thread/resume',
         params: {'threadId': threadId},
       );
-      final timeline = _parseTimelineFromResumeResponse(
-        workspaceId: workspaceId,
+      var timeline = _parseTimelineFromResumeResponse(
+        workspaceId: resolvedWorkspaceId,
         threadId: threadId,
         response: response,
       );
+      if (timeline.length > _maxTimelineEventsPerThread) {
+        timeline = timeline.sublist(
+          timeline.length - _maxTimelineEventsPerThread,
+        );
+      }
 
-      final key = _timelineKey(workspaceId, threadId);
+      final key = _timelineKey(resolvedWorkspaceId, threadId);
       final timelineByThread = Map<String, List<TimelineEvent>>.from(
         state.timelineByThread,
       )..[key] = timeline;
       state = state.copyWith(timelineByThread: timelineByThread);
-      await _persistTimeline();
+      _scheduleTimelinePersist();
     } catch (error, stackTrace) {
       await _logging.logError(
         'thread/resume failed for $threadId',
@@ -881,7 +950,7 @@ class AppController extends StateNotifier<AppState> {
       );
       final systemEvent = TimelineEvent(
         id: _uuid.v4(),
-        workspaceId: workspaceId,
+        workspaceId: resolvedWorkspaceId,
         threadId: threadId,
         type: TimelineEventType.error,
         timestamp: DateTime.now(),
@@ -1074,6 +1143,13 @@ class AppController extends StateNotifier<AppState> {
         .where((candidate) => candidate.id == workspaceId)
         .firstOrNull;
     if (workspace == null) {
+      return;
+    }
+    if (!await Directory(workspace.path).exists()) {
+      await _markWorkspaceUnavailable(
+        workspaceId,
+        'Workspace path not found: ${workspace.path}',
+      );
       return;
     }
 
@@ -1640,12 +1716,59 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> _disposeResources() async {
+    _protocolFlushTimer?.cancel();
+    _protocolFlushTimer = null;
     await _eventSubscription?.cancel();
     await _statusSubscription?.cancel();
     await _protocolSubscription?.cancel();
+    await _flushBufferedPersistence();
     await _supervisor.dispose();
     await _persistence.close();
     await _logging.dispose();
+  }
+
+  Future<void> _flushBufferedPersistence() async {
+    _timelinePersistTimer?.cancel();
+    _timelinePersistTimer = null;
+    _workspacePersistTimer?.cancel();
+    _workspacePersistTimer = null;
+
+    final writes = <Future<void>>[];
+    if (_timelinePersistPending) {
+      _timelinePersistPending = false;
+      writes.add(_persistTimeline());
+    }
+    if (_workspacePersistPending) {
+      _workspacePersistPending = false;
+      writes.add(_persistWorkspaces());
+    }
+    if (writes.isNotEmpty) {
+      await Future.wait(writes);
+    }
+  }
+
+  void _scheduleTimelinePersist() {
+    _timelinePersistPending = true;
+    _timelinePersistTimer ??= Timer(_timelinePersistDebounce, () {
+      _timelinePersistTimer = null;
+      if (!_timelinePersistPending) {
+        return;
+      }
+      _timelinePersistPending = false;
+      unawaited(_persistTimeline());
+    });
+  }
+
+  void _scheduleWorkspacePersist() {
+    _workspacePersistPending = true;
+    _workspacePersistTimer ??= Timer(_workspacePersistDebounce, () {
+      _workspacePersistTimer = null;
+      if (!_workspacePersistPending) {
+        return;
+      }
+      _workspacePersistPending = false;
+      unawaited(_persistWorkspaces());
+    });
   }
 
   Future<void> _startSessionFor(Workspace workspace) async {
@@ -1656,32 +1779,82 @@ class AppController extends StateNotifier<AppState> {
     );
   }
 
+  Future<void> _hydrateWorkspace(
+    Workspace workspace, {
+    required bool loadThreadList,
+  }) async {
+    if (!await Directory(workspace.path).exists()) {
+      await _markWorkspaceUnavailable(
+        workspace.id,
+        'Workspace path not found: ${workspace.path}',
+      );
+      return;
+    }
+
+    await _startSessionFor(workspace);
+    await refreshGit(workspace.id);
+    await loadAvailableModels(workspace.id);
+    if (loadThreadList) {
+      await loadThreads(workspace.id);
+    }
+  }
+
+  Future<void> _warmUpRemainingWorkspaces({String? skipWorkspaceId}) async {
+    final remaining = state.workspaces
+        .where((workspace) => workspace.id != skipWorkspaceId)
+        .toList();
+    for (final workspace in remaining) {
+      try {
+        await _hydrateWorkspace(workspace, loadThreadList: false);
+      } catch (error, stackTrace) {
+        await _logging.logError(
+          'Background workspace warm-up failed for ${workspace.path}',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+  }
+
+  Future<void> _markWorkspaceUnavailable(
+    String workspaceId,
+    String message,
+  ) async {
+    final updatedWorkspaces = state.workspaces.map((workspace) {
+      if (workspace.id != workspaceId) {
+        return workspace;
+      }
+      return workspace.copyWith(lastError: message);
+    }).toList();
+
+    state = state.copyWith(
+      workspaces: updatedWorkspaces,
+      statusMessage: state.selectedWorkspaceId == workspaceId
+          ? message
+          : state.statusMessage,
+    );
+    await _logging.logApp(message, level: 'WARN');
+    _scheduleWorkspacePersist();
+  }
+
   void _handleServerEvent(CodexServerEvent serverEvent) {
     final payload = serverEvent.payload;
     final workspaceId = serverEvent.workspaceId;
 
     if (payload == null) {
-      final threadId = state.selectedThreadId ?? 'system';
-      _appendTimelineEvent(
-        TimelineEvent(
-          id: _uuid.v4(),
-          workspaceId: workspaceId,
-          threadId: threadId,
-          type: TimelineEventType.system,
-          timestamp: serverEvent.timestamp,
-          message: serverEvent.rawLine,
-          rawJson: serverEvent.rawLine,
-        ),
-      );
       return;
     }
 
     final method =
         payload['method']?.toString() ?? payload['event']?.toString();
     final params = Map<String, dynamic>.from(payload['params'] as Map? ?? {});
+    if (_shouldIgnoreServerEvent(method)) {
+      return;
+    }
     if (method != null &&
         method.trim().isNotEmpty &&
-        !isKnownAppServerMethod(method)) {
+        !isKnownAppServerMethod(method) &&
+        _unknownMethodsLogged.add(method)) {
       unawaited(
         _logging.logApp(
           'Unknown app-server method received: $method',
@@ -1794,6 +1967,25 @@ class AppController extends StateNotifier<AppState> {
       metadata: {'method': method, 'params': params},
     );
     _appendTimelineEvent(event);
+  }
+
+  bool _shouldIgnoreServerEvent(String? method) {
+    if (method == null || method.isEmpty) {
+      return false;
+    }
+    if (!method.startsWith('codex/event/')) {
+      return false;
+    }
+    final eventName = method.substring('codex/event/'.length);
+    if (eventName.endsWith('_delta')) {
+      return true;
+    }
+    return eventName == 'token_count' ||
+        eventName == 'turn_diff' ||
+        eventName == 'agent_reasoning' ||
+        eventName == 'agent_reasoning_section_break' ||
+        eventName == 'mcp_startup_update' ||
+        eventName == 'mcp_startup_complete';
   }
 
   void _trackActiveTurn({
@@ -2146,10 +2338,16 @@ class AppController extends StateNotifier<AppState> {
     await _persistChanges();
   }
 
-  Future<void> _appendTimelineEvent(TimelineEvent event) async {
+  Future<void> _appendTimelineEvent(TimelineEvent event) {
     final key = _timelineKey(event.workspaceId, event.threadId);
     final existing = state.timelineByThread[key] ?? const [];
     final updatedList = [...existing, event];
+    if (updatedList.length > _maxTimelineEventsPerThread) {
+      updatedList.removeRange(
+        0,
+        updatedList.length - _maxTimelineEventsPerThread,
+      );
+    }
 
     final timelineByThread = Map<String, List<TimelineEvent>>.from(
       state.timelineByThread,
@@ -2158,7 +2356,8 @@ class AppController extends StateNotifier<AppState> {
     _touchWorkspace(event.workspaceId);
 
     state = state.copyWith(timelineByThread: timelineByThread);
-    await _persistTimeline();
+    _scheduleTimelinePersist();
+    return Future<void>.value();
   }
 
   void _touchWorkspace(String workspaceId) {
@@ -2169,7 +2368,7 @@ class AppController extends StateNotifier<AppState> {
       return workspace.copyWith(lastActivityAt: DateTime.now());
     }).toList();
     state = state.copyWith(workspaces: updatedWorkspaces);
-    unawaited(_persistWorkspaces());
+    _scheduleWorkspacePersist();
   }
 
   Iterable<ThreadSummary> _parseThreadList(

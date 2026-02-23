@@ -7,7 +7,9 @@ import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:window_manager/window_manager.dart';
 
+import '../../main.dart' show CodexfyPalette;
 import '../controllers/app_controller.dart';
 import '../models/models.dart';
 import '../services/codex_process_service.dart';
@@ -74,19 +76,146 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         appState.activeTurnIdByThread.containsKey(selectedTimelineKey);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('codexfy'),
-        actions: [
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.tune_outlined),
-            onPressed: _openSettingsDialog,
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
       body: Column(
         children: [
+          // ── Custom Title Bar ──
+          GestureDetector(
+            onPanStart: (_) => windowManager.startDragging(),
+            onDoubleTap: () async {
+              if (await windowManager.isMaximized()) {
+                windowManager.unmaximize();
+              } else {
+                windowManager.maximize();
+              }
+            },
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: CodexfyPalette.canvas,
+                border: Border(
+                  bottom: BorderSide(color: CodexfyPalette.border),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          CodexfyPalette.primary,
+                          CodexfyPalette.secondary,
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Center(
+                      child: Text(
+                        'C',
+                        style: TextStyle(
+                          color: Color(0xFF001A16),
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                          height: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'codexfy',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: CodexfyPalette.primary,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  if (selectedWorkspace != null) ...[
+                    Container(
+                      width: 1,
+                      height: 18,
+                      color: CodexfyPalette.border,
+                    ),
+                    const SizedBox(width: 12),
+                    Icon(
+                      Icons.folder_outlined,
+                      size: 14,
+                      color: CodexfyPalette.textMuted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _workspaceLabel(selectedWorkspace.path),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: CodexfyPalette.textSecondary,
+                      ),
+                    ),
+                    if (selectedThreadId != null) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 14,
+                          color: CodexfyPalette.textMuted,
+                        ),
+                      ),
+                      Icon(
+                        Icons.chat_bubble_outline,
+                        size: 12,
+                        color: CodexfyPalette.textMuted,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        selectedThreadId.length > 12
+                            ? '${selectedThreadId.substring(0, 12)}\u2026'
+                            : selectedThreadId,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: CodexfyPalette.textSecondary,
+                          fontFamily: 'Cascadia Code',
+                          fontFamilyFallback: const ['Consolas', 'monospace'],
+                        ),
+                      ),
+                    ],
+                  ],
+                  const Spacer(),
+                  _TitleBarButton(
+                    tooltip: 'Settings',
+                    icon: Icons.tune_rounded,
+                    onTap: _openSettingsDialog,
+                  ),
+                  const SizedBox(width: 4),
+                  _TitleBarButton(
+                    tooltip: 'Minimize',
+                    icon: Icons.remove,
+                    onTap: () => windowManager.minimize(),
+                  ),
+                  _TitleBarButton(
+                    tooltip: 'Maximize',
+                    icon: Icons.crop_square_rounded,
+                    onTap: () async {
+                      if (await windowManager.isMaximized()) {
+                        windowManager.unmaximize();
+                      } else {
+                        windowManager.maximize();
+                      }
+                    },
+                  ),
+                  _TitleBarButton(
+                    tooltip: 'Close',
+                    icon: Icons.close,
+                    onTap: () => windowManager.close(),
+                    hoverColor: CodexfyPalette.rose,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+            ),
+          ),
+          // ── Status Banner ──
           if (appState.statusMessage != null || appState.lastError != null)
             _StatusBanner(
               message: appState.lastError ?? appState.statusMessage ?? '',
@@ -98,11 +227,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               builder: (context, constraints) {
                 final compact = constraints.maxWidth < 1420;
                 return Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                   child: Row(
                     children: [
                       Flexible(
-                        flex: compact ? 31 : 25,
+                        flex: compact ? 30 : 24,
                         child: _PanelSurface(
                           child: _WorkspaceAndThreadPanel(
                             appState: appState,
@@ -151,9 +280,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 6),
                       Flexible(
-                        flex: compact ? 42 : 50,
+                        flex: compact ? 44 : 52,
                         child: _PanelSurface(
                           child: _TimelinePanel(
                             key: ValueKey(_centerPanelTabIndex),
@@ -227,9 +356,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 6),
                       Flexible(
-                        flex: compact ? 27 : 25,
+                        flex: compact ? 26 : 24,
                         child: _PanelSurface(
                           child: _RightPanel(
                             appState: appState,
@@ -388,6 +517,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+class _TitleBarButton extends StatefulWidget {
+  const _TitleBarButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.hoverColor,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final Color? hoverColor;
+
+  @override
+  State<_TitleBarButton> createState() => _TitleBarButtonState();
+}
+
+class _TitleBarButtonState extends State<_TitleBarButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hc = widget.hoverColor ?? CodexfyPalette.surfaceHighlight;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 36,
+            height: 32,
+            decoration: BoxDecoration(
+              color: _hovered ? hc : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Icon(
+              widget.icon,
+              size: 16,
+              color: _hovered
+                  ? (widget.hoverColor != null
+                        ? Colors.white
+                        : CodexfyPalette.textPrimary)
+                  : CodexfyPalette.textMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PanelSurface extends StatelessWidget {
   const _PanelSurface({required this.child});
 
@@ -395,21 +578,25 @@ class _PanelSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: scheme.outlineVariant),
+        color: CodexfyPalette.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: CodexfyPalette.border),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.22),
-            blurRadius: 18,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: 0.30),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.15),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(16), child: child),
+      child: ClipRRect(borderRadius: BorderRadius.circular(12), child: child),
     );
   }
 }
@@ -1315,7 +1502,8 @@ class _TimelinePanel extends StatelessWidget {
             children: [
               Shortcuts(
                 shortcuts: const <ShortcutActivator, Intent>{
-                  SingleActivator(LogicalKeyboardKey.enter): _SendMessageIntent(),
+                  SingleActivator(LogicalKeyboardKey.enter):
+                      _SendMessageIntent(),
                   SingleActivator(LogicalKeyboardKey.numpadEnter):
                       _SendMessageIntent(),
                 },
@@ -2506,23 +2694,31 @@ class _StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: isError
-          ? Theme.of(context).colorScheme.errorContainer
-          : Theme.of(context).colorScheme.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            Expanded(child: Text(message)),
-            TextButton(
-              onPressed: () {
-                onDismiss();
-              },
-              child: const Text('Dismiss'),
+    final iconData = isError ? Icons.error_outline : Icons.info_outline;
+    final bgColor = isError
+        ? CodexfyPalette.roseGhost
+        : CodexfyPalette.secondaryGhost;
+    final iconColor = isError ? CodexfyPalette.rose : CodexfyPalette.secondary;
+    return Container(
+      color: bgColor,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          Icon(iconData, size: 16, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: CodexfyPalette.textPrimary,
+              ),
             ),
-          ],
-        ),
+          ),
+          TextButton(
+            onPressed: () => onDismiss(),
+            child: const Text('Dismiss'),
+          ),
+        ],
       ),
     );
   }

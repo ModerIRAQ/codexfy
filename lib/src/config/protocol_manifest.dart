@@ -46,6 +46,9 @@ const Set<String> knownAppServerRequestMethods = {
 };
 
 bool isKnownAppServerMethod(String method) {
+  if (method.startsWith('codex/event/')) {
+    return true;
+  }
   return knownAppServerNotificationMethods.contains(method) ||
       knownAppServerRequestMethods.contains(method);
 }

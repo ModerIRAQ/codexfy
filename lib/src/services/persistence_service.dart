@@ -13,6 +13,12 @@ class PersistenceService {
   static const String _keyAuditEntries = 'audit_entries';
   static const String _keyGitSnapshots = 'git_snapshots';
   static const String _keySettings = 'settings';
+  static const int _maxThreadsPerWorkspace = 200;
+  static const int _maxTimelineThreads = 120;
+  static const int _maxTimelineEventsPerThread = 400;
+  static const int _maxProposedChanges = 600;
+  static const int _maxApprovals = 300;
+  static const int _maxAuditEntries = 1200;
 
   late final Box<dynamic> _box;
 
@@ -29,34 +35,62 @@ class PersistenceService {
     final auditMaps = _asMapList(_box.get(_keyAuditEntries));
     final gitMaps = _asMapList(_box.get(_keyGitSnapshots));
 
-    final threadsByWorkspaceRaw =
-        Map<String, dynamic>.from(_box.get(_keyThreadsByWorkspace) as Map? ?? {});
-    final timelineByThreadRaw =
-        Map<String, dynamic>.from(_box.get(_keyTimelineByThread) as Map? ?? {});
+    final threadsByWorkspaceRaw = _asStringDynamicMap(
+      _box.get(_keyThreadsByWorkspace),
+    );
+    final timelineByThreadRaw = _asStringDynamicMap(
+      _box.get(_keyTimelineByThread),
+    );
 
     final threadsByWorkspace = <String, List<ThreadSummary>>{};
     for (final entry in threadsByWorkspaceRaw.entries) {
-      threadsByWorkspace[entry.key] =
-          _asMapList(entry.value).map(ThreadSummary.fromJson).toList();
+      final threads = _asTailMapList(
+        entry.value,
+        _maxThreadsPerWorkspace,
+      ).map(ThreadSummary.fromJson).toList();
+      threadsByWorkspace[entry.key] = threads;
     }
 
-    final timelineByThread = <String, List<TimelineEvent>>{};
+    final timelineEntries = <MapEntry<String, List<TimelineEvent>>>[];
     for (final entry in timelineByThreadRaw.entries) {
-      timelineByThread[entry.key] =
-          _asMapList(entry.value).map(TimelineEvent.fromJson).toList();
+      final events = _asTailMapList(
+        entry.value,
+        _maxTimelineEventsPerThread,
+      ).map(TimelineEvent.fromJson).toList();
+      if (events.isEmpty) {
+        continue;
+      }
+      timelineEntries.add(MapEntry(entry.key, events));
+    }
+    timelineEntries.sort(
+      (a, b) => _latestTimelineTimestamp(
+        b.value,
+      ).compareTo(_latestTimelineTimestamp(a.value)),
+    );
+    final timelineByThread = <String, List<TimelineEvent>>{};
+    for (final entry in timelineEntries.take(_maxTimelineThreads)) {
+      timelineByThread[entry.key] = entry.value;
     }
 
-    final settingsJson =
-        Map<String, dynamic>.from(_box.get(_keySettings) as Map? ?? {});
+    final settingsJson = _asStringDynamicMap(_box.get(_keySettings));
 
     return PersistedState(
       workspaces: workspaceMaps.map(Workspace.fromJson).toList(),
       policies: policyMaps.map(WorkspacePolicy.fromJson).toList(),
       threadsByWorkspace: threadsByWorkspace,
       timelineByThread: timelineByThread,
-      proposedChanges: changeMaps.map(ProposedChange.fromJson).toList(),
-      approvals: approvalMaps.map(ApprovalRequest.fromJson).toList(),
-      auditEntries: auditMaps.map(AuditEntry.fromJson).toList(),
+      proposedChanges: _tail(
+        changeMaps.map(ProposedChange.fromJson).toList(),
+        _maxProposedChanges,
+      ),
+      approvals: _tail(
+        approvalMaps.map(ApprovalRequest.fromJson).toList(),
+        _maxApprovals,
+      ),
+      auditEntries: _tail(
+        auditMaps.map(AuditEntry.fromJson).toList(),
+        _maxAuditEntries,
+      ),
       gitSnapshots: gitMaps.map(GitSnapshot.fromJson).toList(),
       settings: AppSettings.fromJson(settingsJson),
     );
@@ -76,18 +110,36 @@ class PersistenceService {
     );
   }
 
-  Future<void> saveThreads(Map<String, List<ThreadSummary>> threadsByWorkspace) {
+  Future<void> saveThreads(
+    Map<String, List<ThreadSummary>> threadsByWorkspace,
+  ) {
     final data = <String, dynamic>{};
     for (final entry in threadsByWorkspace.entries) {
-      data[entry.key] = entry.value.map((thread) => thread.toJson()).toList();
+      data[entry.key] = _tail(
+        entry.value,
+        _maxThreadsPerWorkspace,
+      ).map((thread) => thread.toJson()).toList();
     }
     return _box.put(_keyThreadsByWorkspace, data);
   }
 
   Future<void> saveTimeline(Map<String, List<TimelineEvent>> timelineByThread) {
+    final timelineEntries =
+        timelineByThread.entries
+            .where((entry) => entry.value.isNotEmpty)
+            .toList()
+          ..sort(
+            (a, b) => _latestTimelineTimestamp(
+              b.value,
+            ).compareTo(_latestTimelineTimestamp(a.value)),
+          );
+
     final data = <String, dynamic>{};
-    for (final entry in timelineByThread.entries) {
-      data[entry.key] = entry.value.map((event) => event.toJson()).toList();
+    for (final entry in timelineEntries.take(_maxTimelineThreads)) {
+      data[entry.key] = _tail(
+        entry.value,
+        _maxTimelineEventsPerThread,
+      ).map((event) => event.toJson()).toList();
     }
     return _box.put(_keyTimelineByThread, data);
   }
@@ -95,21 +147,27 @@ class PersistenceService {
   Future<void> saveProposedChanges(List<ProposedChange> proposedChanges) {
     return _box.put(
       _keyProposedChanges,
-      proposedChanges.map((change) => change.toJson()).toList(),
+      _tail(
+        proposedChanges,
+        _maxProposedChanges,
+      ).map((change) => change.toJson()).toList(),
     );
   }
 
   Future<void> saveApprovals(List<ApprovalRequest> approvals) {
     return _box.put(
       _keyApprovals,
-      approvals.map((approval) => approval.toJson()).toList(),
+      _tail(
+        approvals,
+        _maxApprovals,
+      ).map((approval) => approval.toJson()).toList(),
     );
   }
 
   Future<void> saveAuditEntries(List<AuditEntry> entries) {
     return _box.put(
       _keyAuditEntries,
-      entries.map((entry) => entry.toJson()).toList(),
+      _tail(entries, _maxAuditEntries).map((entry) => entry.toJson()).toList(),
     );
   }
 
@@ -132,8 +190,69 @@ class PersistenceService {
 
   List<Map<String, dynamic>> _asMapList(dynamic source) {
     final rawList = source as List? ?? const [];
-    return rawList
-        .map((value) => Map<String, dynamic>.from(value as Map))
-        .toList();
+    final parsed = <Map<String, dynamic>>[];
+    for (final value in rawList) {
+      if (value is! Map) {
+        continue;
+      }
+      try {
+        parsed.add(Map<String, dynamic>.from(value));
+      } catch (_) {
+        // Skip malformed entries and continue loading.
+      }
+    }
+    return parsed;
+  }
+
+  List<Map<String, dynamic>> _asTailMapList(dynamic source, int maxItems) {
+    final rawList = source as List? ?? const [];
+    if (rawList.isEmpty) {
+      return const [];
+    }
+
+    final start = rawList.length <= maxItems ? 0 : rawList.length - maxItems;
+    final parsed = <Map<String, dynamic>>[];
+    for (var index = start; index < rawList.length; index += 1) {
+      final value = rawList[index];
+      if (value is! Map) {
+        continue;
+      }
+      try {
+        parsed.add(Map<String, dynamic>.from(value));
+      } catch (_) {
+        // Skip malformed entries and continue loading.
+      }
+    }
+    return parsed;
+  }
+
+  Map<String, dynamic> _asStringDynamicMap(dynamic source) {
+    final rawMap = source as Map? ?? const {};
+    final parsed = <String, dynamic>{};
+    for (final entry in rawMap.entries) {
+      final key = entry.key?.toString().trim() ?? '';
+      if (key.isEmpty) {
+        continue;
+      }
+      parsed[key] = entry.value;
+    }
+    return parsed;
+  }
+
+  List<T> _tail<T>(List<T> source, int maxItems) {
+    if (source.length <= maxItems) {
+      return source;
+    }
+    return source.sublist(source.length - maxItems);
+  }
+
+  DateTime _latestTimelineTimestamp(List<TimelineEvent> events) {
+    var latest = DateTime.fromMillisecondsSinceEpoch(0);
+    for (final event in events) {
+      if (event.timestamp.isAfter(latest)) {
+        latest = event.timestamp;
+      }
+    }
+    return latest;
   }
 }
